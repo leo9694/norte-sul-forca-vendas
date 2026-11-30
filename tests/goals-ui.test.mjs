@@ -178,7 +178,7 @@ test('seller joins the existing goal and its allocations; deletion requires conf
   const template={...campaign,id:'template',description:'Meta modelo',assignments:[{sellerId:5,targetCents:400000}]};
   const child={...template,id:'linked-brand',description:'Meta modelo · Feltrin',type:'brand',brand:'Feltrin',allocation:{parentId:template.id,basisPoints:5000},assignments:[{sellerId:5,targetCents:200000}]};
   const cancelled={...campaign,id:'cancelled',description:'Meta excluída',status:'cancelled'};
-  const payload={...data,campaigns:[child,{...campaign,companies:[6]},template,cancelled],catalog:{...data.catalog,sellers:[data.catalog.sellers[0],{id:5,name:'Vendedor 5',active:true,supervisorId:19,company:1}]}};
+  const payload={...data,campaigns:[child,{...campaign,type:'brand',brand:'Feltrin',companies:[6]},template,cancelled],catalog:{...data.catalog,sellers:[data.catalog.sellers[0],{id:5,name:'Vendedor 5',active:true,supervisorId:19,company:1}]}};
   const period={start:campaign.start,end:campaign.end};
   const renderManagement=()=>{managementHooks.reset();return GoalManagement({data:payload,facts:[],month:'2026-11',period,busy:false,onSave:async changes=>{deletions.push(changes);return true;},onError(){}});};
   const managementTree=renderManagement();
@@ -235,7 +235,7 @@ test('registration shows and requests history automatically when a seller is sel
   const h=hooks();let requests=0;const onHistoryNeeded=()=>{requests++;};
   const {GoalRegistrationPanel,SellerHistory}=await load('../app/goals-management.tsx',{'react':h.react,'react/jsx-runtime':jsx,'lucide-react':icons,'./goals-central-model':model,'./goals-registration':registration,'./goals-export':{}});
   const initial={...registration.registrationFromGoal(data,campaign,4),sourceId:undefined,sellerIds:[]};
-  const render=()=>{h.reset();const tree=GoalRegistrationPanel({data,facts:[],period:{start:initial.start,end:initial.end},initial,eligibleSellerIds:[4],busy:false,historyReady:false,historyError:'',onHistoryNeeded,saveError:'',onClose(){},onSave:async()=>true});h.run();return tree;};
+  const render=()=>{h.reset();const tree=GoalRegistrationPanel({data:{...data,campaigns:[]},facts:[],period:{start:initial.start,end:initial.end},initial,eligibleSellerIds:[4],busy:false,historyReady:false,historyError:'',onHistoryNeeded,saveError:'',onClose(){},onSave:async()=>true});h.run();return tree;};
   let tree=render();
   assert.equal(requests,0);assert.equal(find(tree,n=>n.type===SellerHistory),undefined);
   const checkbox=()=>find(tree,n=>n.type==='input'&&n.props.type==='checkbox');
@@ -246,6 +246,31 @@ test('registration shows and requests history automatically when a seller is sel
   assert.doesNotMatch(html,/<summary>Histórico de vendas/);
   checkbox().props.onChange({target:{checked:false}});tree=render();
   assert.equal(requests,1);assert.equal(find(tree,n=>n.type===SellerHistory),undefined);
+});
+test('general goal checklist hides sellers in another general goal for the selected month',async()=>{
+  const h=hooks(),edit=hooks();
+  const loadPanel=hooks=>load('../app/goals-management.tsx',{'react':hooks.react,'react/jsx-runtime':jsx,'lucide-react':icons,'./goals-central-model':model,'./goals-registration':registration,'./goals-export':{}});
+  const payload={...data,campaigns:[campaign,
+    {...campaign,id:'next',...model.monthPeriod('2026-12'),status:'scheduled',assignments:[{sellerId:5,targetCents:100000}]},
+    {...campaign,id:'brand',type:'brand',brand:'Feltrin',assignments:[{sellerId:5,targetCents:100000}]},
+    {...campaign,id:'cancelled',status:'cancelled',assignments:[{sellerId:5,targetCents:100000}]},
+  ],catalog:{...data.catalog,sellers:[...data.catalog.sellers,{id:5,name:'Vendedor livre',active:true}]}};
+  const original=registration.registrationFromGoal(payload,campaign,4);
+  const panelProps={data:payload,facts:[],period:{start:original.start,end:original.end},eligibleSellerIds:[4,5,8],busy:false,historyReady:true,historyError:'',saveError:'',onClose(){},onSave:async()=>true};
+  const {GoalRegistrationPanel}=await loadPanel(h);
+  const render=()=>{h.reset();return GoalRegistrationPanel({...panelProps,initial:{...original,sourceId:undefined}});};
+  const checklist=tree=>renderToStaticMarkup(find(tree,n=>n.props.className==='goal-seller-checklist'));
+  let tree=render();
+  assert.match(checklist(tree),/Vendedor livre/);
+  assert.doesNotMatch(checklist(tree),/Vendedor 4|Inativo/);
+  assert.match(renderToStaticMarkup(find(tree,n=>n.type==='summary')),/<summary>Vendedores \(0\)<\/summary>/);
+  find(tree,n=>n.type==='button'&&text(n)==='Marcar todos').props.onClick();
+  tree=render();assert.match(checklist(tree),/checked="".*Vendedor livre/);
+  find(tree,n=>n.type==='input'&&n.props.type==='month').props.onChange({target:{value:'2026-12'}});
+  tree=render();assert.match(checklist(tree),/Vendedor 4/);assert.doesNotMatch(checklist(tree),/Vendedor livre|checked=""/);
+  const editing=await loadPanel(edit);edit.reset();
+  assert.match(checklist(editing.GoalRegistrationPanel({...panelProps,initial:original})),/checked="".*Vendedor 4/);
+  assert.throws(()=>registration.buildGoalRegistration(payload,{...original,sourceId:undefined}),/outra meta geral/);
 });
 test('charts render without React warnings, report filters preserve target scope and category growth',async()=>{
   const {GoalCharts,buildGoalReport}=await load('../app/goals-charts.tsx',{'react':React,'react/jsx-runtime':jsx,'./goals-central-model':model});

@@ -35,6 +35,14 @@ export function sellerSixMonthSales(facts:GoalFact[],sellerIds:number[],start:st
   const selected=new Set(sellerIds);return Array.from({length:6},(_,i)=>{const month=shiftMonth(start,i-6);return {month,value:facts.filter(f=>selected.has(f.sellerId)&&f.date.startsWith(month)).reduce((sum,f)=>sum+f.actual,0)};});
 }
 const mutableGoal=(c:GoalCampaign)=>c.editable!==false&&c.status!=='closed'&&c.status!=='cancelled';
+export function sellersWithOtherGeneralGoals(campaigns:GoalCampaign[],goal:{start:string;end:string},ownGoalId?:string){
+  const sellers=new Set<number>();
+  for(const c of campaigns){
+    if(c.id===ownGoalId||c.type!=='general'||c.status==='cancelled'||c.start>goal.end||c.end<goal.start)continue;
+    for(const a of c.assignments)sellers.add(a.sellerId);
+  }
+  return sellers;
+}
 export function activeGoalFamily(campaigns:GoalCampaign[],goal:GoalCampaign){
   return [goal,...campaigns.filter(c=>c.status!=='cancelled'&&c.allocation?.parentId===goal.id)];
 }
@@ -47,6 +55,7 @@ export function addSellerToGoal(data:CentralData,goal:GoalCampaign,sellerId:numb
   if(!data.catalog.sellers.some(s=>s.id===sellerId&&s.active))throw Error('Selecione um vendedor ativo.');
   if(target===null||target>1_000_000_000_000)throw Error('Informe um valor válido para o vendedor.');
   if(family.some(c=>c.assignments.some(a=>a.sellerId===sellerId)))throw Error('Este vendedor já está vinculado à meta.');
+  if(goal.type==='general'&&sellersWithOtherGeneralGoals(data.campaigns,goal,goal.id).has(sellerId))throw Error('Este vendedor já possui outra meta geral no período.');
   const changes=family.map(c=>({...c,assignments:[...c.assignments,{sellerId,targetCents:c.allocation?allocationTargetCents(target,c.allocation.basisPoints):target}]}));
   try{validateGoalAllocations(data.campaigns,changes);}catch{throw Error('Confira os vínculos de marca e grupo antes de adicionar o vendedor.');}
   return changes;
@@ -71,6 +80,10 @@ export function buildGoalRegistration(data:CentralData,draft:GoalRegistrationDra
   if(!draft.companies.length||draft.companies.some(id=>!data.settings.companies.includes(id)))throw Error('Selecione empresas autorizadas para a meta.');
   if(source&&(source.editable===false||source.status==='closed'))throw Error('Esta meta não pode ser alterada.');
   if(draft.sourceId&&!source)throw Error('A meta original não está mais disponível. Atualize a página.');
+  if(draft.type==='general'&&draft.status!=='cancelled'){
+    const unavailable=sellersWithOtherGeneralGoals(data.campaigns,draft,source?.id);
+    if(draft.sellerIds.some(id=>unavailable.has(id)))throw Error('Um ou mais vendedores já possuem outra meta geral no período.');
+  }
   const brand=['brand','combined'].includes(draft.type)?draft.brand:'',group=['group','combined'].includes(draft.type)?draft.group:0;
   if((['brand','combined'].includes(draft.type)&&!data.catalog.brands.includes(brand))||(['group','combined'].includes(draft.type)&&!data.catalog.groups.some(g=>g.id===group)))throw Error('Selecione a marca e o grupo da meta.');
   if(draft.type!=='general'&&draft.allocations.length)throw Error('Percentuais de marca e grupo devem partir de uma meta geral.');
