@@ -77,6 +77,8 @@ import {
   saveOfflineSnapshot,
 } from "./offline-store";
 
+const DELEGATED_ORDER_OFFLINE = "Você está offline. Para criar um pedido para outro vendedor, conecte-se à internet para consultar a carteira e as condições do cliente.";
+
 type ApiRow = Record<string, string | number | null>;
 type InvoiceTotals = { SALES_VALUE: number; BONUS_VALUE: number; ORDER_COUNT: number };
 export type Partner = ApiRow & {
@@ -1186,7 +1188,7 @@ export function SalesApp() {
   const [orderInvoiceSummary, setOrderInvoiceSummary] = useState<{ sellerId: number; from: string; to: string; totals: InvoiceTotals } | null>(null);
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [clients, setClients] = useState<Client[]>([]);
-  const [orderClients, setOrderClients] = useState<Client[]>([]);
+  const [orderPortfolio, setOrderPortfolio] = useState<{ sellerId: number; clients: Client[] } | null>(null);
   const orderClientsRequestRef = useRef(0);
   const [loadingClients, setLoadingClients] = useState(false);
   const [offlineData, setOfflineData] = useState<OfflineSnapshot | null>(null);
@@ -1494,11 +1496,15 @@ export function SalesApp() {
     const epoch = sessionEpochRef.current;
     const isOwnPortfolio = requestedSellerId === sellerId;
     if (isOwnPortfolio && clients.length) return clients;
+    if (!isOwnPortfolio && !navigator.onLine) {
+      setToast(DELEGATED_ORDER_OFFLINE);
+      return [];
+    }
     setLoadingClients(true);
     try {
       const params = new URLSearchParams({ kind: "portfolio" });
       if (requestedSellerId) params.set("seller", String(requestedSellerId));
-      const result = await api<{ rows: Client[] }>(`/api/sankhya/data?${params}`);
+      const result = await api<{ rows: Client[] }>(`/api/sankhya/data?${params}`, { cache: "no-store" });
       if (epoch !== sessionEpochRef.current) return [];
       if (isOwnPortfolio) setClients(result.rows);
       return result.rows;
@@ -1526,14 +1532,20 @@ export function SalesApp() {
   };
 
   const openNewOrder = async (requestedSellerId = sellerId, requestedSellerName = requestedSellerId === sellerId ? sellerName : "") => {
+    if (requestedSellerId !== sellerId && !navigator.onLine) {
+      setToast(DELEGATED_ORDER_OFFLINE);
+      return;
+    }
     const request = ++orderClientsRequestRef.current, epoch = sessionEpochRef.current;
     setOrderSellerId(requestedSellerId);
     setOrderSellerName(requestedSellerName);
-    setOrderClients([]);
+    setOrderPortfolio(null);
     pushHistoryView("client-picker", screen === "new" ? "orders" : screen);
     setClientPickerOpen(true);
     const portfolio = await loadPortfolio(requestedSellerId);
-    if (request === orderClientsRequestRef.current && epoch === sessionEpochRef.current) setOrderClients(portfolio);
+    if (request === orderClientsRequestRef.current && epoch === sessionEpochRef.current) {
+      setOrderPortfolio({ sellerId: requestedSellerId, clients: portfolio });
+    }
   };
 
   const draftKey = sellerId ? `norte-sul-vendas:drafts:${sellerId}` : "";
@@ -1923,6 +1935,7 @@ export function SalesApp() {
             onNew={openNewOrder}
             onDuplicate={async (draft) => {
               const targetSeller = Number(draft.sellerId || sellerId);
+              if (!online && targetSeller !== sellerId) throw new Error(DELEGATED_ORDER_OFFLINE);
               let priceData: OrderPriceResult;
               if (online) {
                 priceData = await api<OrderPriceResult>('/api/sankhya/order-prices', {
@@ -2016,7 +2029,7 @@ export function SalesApp() {
           />
         ) : (
           <NewOrderV2
-            key={`${userId}:${activeDraft?.id ?? `new-${startingPartner?.CODPARC}`}`}
+            key={`${userId}:${orderSellerId ?? sellerId}:${activeDraft?.id ?? `new-${startingPartner?.CODPARC}`}`}
             currentUserId={userId}
             partner={startingPartner!}
             draft={activeDraft}
@@ -2024,7 +2037,7 @@ export function SalesApp() {
             actingSellerId={orderSellerId ?? sellerId}
             actingSellerName={orderSellerName || sellerName || user}
             ownSellerId={sellerId}
-            offlineData={offlineData}
+            offlineData={(orderSellerId ?? sellerId) === sellerId ? offlineData : null}
             online={online}
             onSaveDraft={saveDraft}
             onBack={() => {
@@ -2070,11 +2083,16 @@ export function SalesApp() {
       {clientPickerOpen && (
         <ClientPickerModal
           key={orderSellerId ?? sellerId}
-          clients={orderClients}
+          clients={orderPortfolio?.sellerId === (orderSellerId ?? sellerId) ? orderPortfolio.clients : []}
           loading={loadingClients}
           sellerName={orderSellerName || sellerName}
-          onClose={() => { setOrderSellerId(null); setOrderSellerName(""); window.history.back(); }}
+          offlineWarning={!online && (orderSellerId ?? sellerId) !== sellerId ? DELEGATED_ORDER_OFFLINE : undefined}
+          onClose={() => window.history.back()}
           onSelect={(client) => {
+            if ((orderSellerId ?? sellerId) !== sellerId && !navigator.onLine) {
+              setToast(DELEGATED_ORDER_OFFLINE);
+              return;
+            }
             setStartingPartner(client);
             setActiveDraft(null);
             setClientPickerOpen(false);
@@ -4107,12 +4125,14 @@ function ClientPickerModal({
   clients,
   loading,
   sellerName,
+  offlineWarning,
   onClose,
   onSelect,
 }: {
   clients: Client[];
   loading: boolean;
   sellerName: string;
+  offlineWarning?: string;
   onClose: () => void;
   onSelect: (client: Partner) => void;
 }) {
@@ -4145,6 +4165,7 @@ function ClientPickerModal({
           <div><span className="eyebrow">Novo pedido — {sellerName || "Vendedor selecionado"}</span><h2>Selecione o cliente</h2><p>Escolha um cliente da carteira selecionada para iniciar o pedido.</p></div>
           <button className="modal-close" onClick={onClose} aria-label="Fechar"><X size={20} /></button>
         </header>
+        {offlineWarning ? <div className="global-error" role="alert">{offlineWarning}</div> : <>
         <div className="client-picker-filters">
           <label className="search-box"><Search size={21} aria-hidden="true" /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Buscar por nome, código ou CPF/CNPJ" placeholder="Buscar por nome, código ou CPF/CNPJ" /></label>
           <select className="client-picker-city" aria-label="Filtrar por cidade" value={cityLabel ? city : ""} onChange={event => setCity(event.target.value)} disabled={loading || !cities.length}>
@@ -4163,6 +4184,7 @@ function ClientPickerModal({
           ))}
           {!loading && !filtered.length && <div className="empty-state">{cityLabel ? `Nenhum cliente encontrado em ${cityLabel}.` : "Nenhum cliente encontrado na sua carteira."}</div>}
         </div>
+        </>}
       </section>
     </div>
   );
@@ -4260,6 +4282,10 @@ function NewOrderV2({
   const [productHighlight, setProductHighlight] = useState<"" | "promotion" | "lastPurchase" | "bestSellers">("");
   const browseProducts = showOutOfStock || Boolean(selectedGroups.length || brand || search.trim() || productHighlight);
   const [loading, setLoading] = useState(true);
+  const [optionsError, setOptionsError] = useState("");
+  const [optionsAttempt, setOptionsAttempt] = useState(0);
+  const delegatedOrder = actingSellerId !== ownSellerId;
+  const delegatedOptionsUnavailable = delegatedOrder && (!online || loading || !!optionsError);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [loadingMoreProducts, setLoadingMoreProducts] = useState(false);
   const [sending, setSending] = useState(false);
@@ -4589,17 +4615,20 @@ function NewOrderV2({
   });
 
   useEffect(() => {
+    let active = true;
     setLoading(true);
-    setError("");
+    setOptionsError("");
     if (!online) {
-      if (!applyOfflineOptions()) setError("Faça uma carga online antes de criar pedidos offline.");
+      if (!delegatedOrder && !applyOfflineOptions()) setOptionsError("Faça uma carga online antes de criar pedidos offline.");
       setLoading(false);
       return;
     }
     api<{ partner: ApiRow; companies: OrderCompany[]; company: number; tables: PriceTable[]; negotiations: Negotiation[]; operations: OrderOperation[] }>(
       `/api/sankhya/data?kind=orderOptions&partner=${partner.CODPARC}&seller=${actingSellerId}&company=${companyCode}`,
+      { cache: "no-store" },
     )
       .then((result) => {
+        if (!active) return;
         setCompanies(result.companies);
         setOperations(result.operations);
         if (companyCode !== Number(result.company)) setCompanyCode(Number(result.company));
@@ -4615,10 +4644,12 @@ function NewOrderV2({
         }
       })
       .catch((err) => {
-        if (!applyOfflineOptions()) setError(err.message);
+        if (!active) return;
+        if (!applyOfflineOptions()) setOptionsError(err.message);
       })
-      .finally(() => setLoading(false));
-  }, [partner.CODPARC, companyCode, operation, actingSellerId, online, offlineData]);
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [partner.CODPARC, companyCode, operation, actingSellerId, delegatedOrder, online, offlineData, optionsAttempt]);
 
   useEffect(() => {
     if (phase !== "products" || !priceCode) return;
@@ -4993,7 +5024,7 @@ function NewOrderV2({
           <ClipboardList size={17} /><span><small>Pedido</small>Cabeçalho</span>
         </button>
         <ArrowRight className="phase-arrow" size={16} />
-        <button className={phase === "products" ? "active" : ""} disabled={!priceCode || !negotiation} onClick={() => goToPhase("products")}>
+        <button className={phase === "products" ? "active" : ""} disabled={!priceCode || !negotiation || delegatedOptionsUnavailable} onClick={() => goToPhase("products")}>
           <ShoppingCart size={17} /><span><small>Seleção</small>Produtos</span>
         </button>
         <ArrowRight className="phase-arrow" size={16} />
@@ -5003,11 +5034,14 @@ function NewOrderV2({
       </nav>
 
       <div className="new-content order-workspace">
+        {delegatedOrder && !online ? <div className="global-error" role="alert">{DELEGATED_ORDER_OFFLINE} Seu rascunho foi mantido.</div> : optionsError && (
+          <div className="global-error" role="alert">{optionsError} {online && <button type="button" className="secondary" onClick={() => setOptionsAttempt(current => current + 1)}>Tentar novamente</button>}</div>
+        )}
         {phase === "header" && (
           <section className="form-section conditions">
             <div className="section-heading"><div><span className="eyebrow">Cabeçalho do pedido</span><h2>Condições comerciais</h2><p>Confira a tabela cadastrada para o cliente e escolha o tipo de negociação.</p></div></div>
             <div className="selected-client"><span className="client-avatar"><Building2 /></span><div><small>Cliente selecionado</small><strong>{partner.NOMEPARC}</strong><span>Cód. {partner.CODPARC}{partner.GRUPOICMS != null ? ` · Grupo ICMS ${partner.GRUPOICMS}` : ""}</span></div></div>
-            {loading ? <div className="empty-state"><LoaderCircle className="spin" /> Carregando condições do Sankhya...</div> : (
+            {loading && online ? <div className="empty-state"><LoaderCircle className="spin" /> Carregando condições do Sankhya...</div> : !delegatedOptionsUnavailable && (
               <div className="condition-grid">
                 <label>Empresa
                   <select className="native-select" value={companyCode} onChange={(event) => {
@@ -5164,7 +5198,7 @@ function NewOrderV2({
       <footer className={`new-footer ${phase === "review" ? "review-footer" : ""}`}>
         <button className={`secondary ${phase === "review" ? "save-draft-button" : ""}`} onClick={phase === "review" ? saveAndClose : phase === "header" ? closeOrder : () => window.history.back()}>{phase === "review" ? <><FileText size={17} /> Salvar</> : "Voltar"}</button>
         <div className="footer-total">{phase !== "header" && <><small>{totalUnits} itens</small><strong>{money(total)}</strong></>}</div>
-        <button className="primary" disabled={(phase === "header" && (!priceCode || !negotiation || loading)) || (phase === "products" && !cart.length) || (phase === "review" && (!online || !cart.length))} onClick={() => {
+        <button className="primary" disabled={delegatedOptionsUnavailable || (phase === "header" && (!priceCode || !negotiation || loading)) || (phase === "products" && !cart.length) || (phase === "review" && (!online || !cart.length))} onClick={() => {
           if (phase === "header") goToPhase("products");
           else if (phase === "products") goToPhase("review");
           else openSendConfirmation();

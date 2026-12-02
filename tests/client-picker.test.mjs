@@ -17,11 +17,11 @@ const clients = [
   { CODPARC: 4, NOMEPARC: 'Cliente sem cidade' },
 ];
 
-function render(query = '', city = '', loading = false) {
+function render(query = '', city = '', loading = false, offlineWarning = undefined) {
   let state = 0;
   const ClientPicker = new Function('React', 'useState', 'useMemo', 'Search', 'X', 'LoaderCircle', 'Building2', 'ArrowRight', code + ';return ClientPickerModal;')(
     React, () => [[query, city][state++], () => {}], fn => fn(), icon, icon, icon, icon, icon);
-  return renderToStaticMarkup(React.createElement(ClientPicker, { clients, loading }));
+  return renderToStaticMarkup(React.createElement(ClientPicker, { clients, loading, offlineWarning }));
 }
 
 test('city options come from the whole wallet, deduplicate names and distinguish states', () => {
@@ -31,6 +31,37 @@ test('city options come from the whole wallet, deduplicate names and distinguish
   assert.doesNotMatch(html, /Filtro de cidade ativo/);
   assert.match(render(), /Cliente sem cidade/);
   assert.match(render('', '', true), /<select[^>]*disabled/);
+});
+
+test('offline delegated picker warns instead of offering previously loaded clients', () => {
+  const html = render('', '', false, 'Conecte-se para consultar outro vendedor.');
+  assert.match(html, /role="alert">Conecte-se para consultar outro vendedor/);
+  assert.doesNotMatch(html, /Comércio Central|Filtrar por cidade/);
+});
+
+test('delegated portfolio and header resolve the requested seller on the server', async () => {
+  const route = await readFile(new URL('../app/api/sankhya/data/route.ts', import.meta.url), 'utf8');
+  const js = ts.transpileModule(route.replace(/^import[^\n]+\n/gm, '').replace(/^export /gm, ''), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const queries = [];
+  const get = new Function('requireSession', 'canAnalyzeOtherSellers', 'executeQuery', js+';return GET;')(
+    async()=>({sellerId:7}), async()=>true, async(_session,sql)=>{
+      queries.push(sql);
+      if(sql.includes('FROM TGFVEN')) return [{CODVEND:8}];
+      if(sql.includes('FROM TGFPAR P')) return [{CODPARC:23,CODVEND:8,CODEMP:6,CODTAB:9}];
+      if(sql.includes('JOIN TGFNTA N')) return [{CODTAB:9}];
+      return [];
+    });
+  const portfolio = await get(new Request('https://app.example/?kind=portfolio&seller=8'));
+  assert.equal((await portfolio.json()).rows[0].CODVEND,8);
+  assert.match(queries[1],/P\.CODVEND = 8/);
+  const header = await get(new Request('https://app.example/?kind=orderOptions&seller=8&partner=23'));
+  assert.match(header.headers.get('cache-control'), /no-store/);
+  assert.match(queries[3],/P\.CODPARC = 23[\s\S]*P\.CODVEND = 8/);
+  const data = await header.json();
+  assert.equal(data.company,6);
+  assert.equal(data.tables[0].CODTAB,9);
 });
 
 test('active city scopes name, CPF/CNPJ and customer-code searches', () => {

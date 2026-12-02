@@ -536,7 +536,7 @@ export async function GET(request: Request) {
            AND P.CODVEND = ${dashboardSellerId}
          ORDER BY P.NOMEPARC
       `);
-      return Response.json({ rows });
+      return Response.json({ rows }, { headers: { "Cache-Control": "private, no-store" } });
     }
 
     if (kind === "partners") {
@@ -593,7 +593,7 @@ export async function GET(request: Request) {
       if (!partner) return Response.json({ error: "Selecione um cliente." }, { status: 400 });
 
       const partnerRows = await executeQuery(session, `
-        SELECT P.CODPARC, P.NOMEPARC, E.CODEMP, E.GRUPOICMS, E.CODTAB,
+        SELECT P.CODPARC, P.NOMEPARC, P.CODVEND, E.CODEMP, E.GRUPOICMS, E.CODTAB,
                NVL(EM.NOMEFANTASIA, TO_CHAR(E.CODEMP)) NOMEFANTASIA,
                NVL((SELECT MAX(C.CODTIPVENDA) KEEP (DENSE_RANK LAST ORDER BY C.NUNOTA)
                       FROM TGFCAB C
@@ -602,12 +602,13 @@ export async function GET(request: Request) {
                        AND C.CODVEND = ${dashboardSellerId}), 53) CODTIPVENDA
           FROM TGFPAR P
           JOIN TGFPAEM E ON E.CODPARC = P.CODPARC
+          LEFT JOIN TGFNTA NT ON NT.CODTAB = E.CODTAB AND NT.ATIVO = 'S' AND NVL(NT.AD_MOBILIDADE, 'N') = 'S'
           LEFT JOIN TSIEMP EM ON EM.CODEMP = E.CODEMP
          WHERE P.CODPARC = ${partner}
            AND P.CODVEND = ${dashboardSellerId}
            AND P.CLIENTE = 'S'
            AND P.ATIVO = 'S'
-         ORDER BY E.CODEMP
+         ORDER BY CASE WHEN NT.CODTAB IS NULL THEN 1 ELSE 0 END, E.CODEMP
       `);
       const companies = partnerRows.map((row) => ({
         CODEMP: Number(row.CODEMP),
@@ -655,7 +656,7 @@ export async function GET(request: Request) {
            )
          ORDER BY O.CODTIPOPER
       `)]);
-      return Response.json({ partner: partnerData, companies, company, tables, negotiations, operations });
+      return Response.json({ partner: partnerData, companies, company, tables, negotiations, operations }, { headers: { "Cache-Control": "private, no-store" } });
     }
 
     if (kind === "productGroups") {
