@@ -1253,6 +1253,11 @@ textarea:focus { border-color: var(--green); }
 .client-picker-modal h2 { margin: 6px 0 4px; font-size: 24px; }
 .client-picker-modal header p { margin: 0 0 20px; color: var(--muted); font-size: 11px; }
 .client-picker-modal .modal-close { position: static; flex: 0 0 auto; }
+.client-picker-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 220px); gap: 10px; margin-bottom: 12px; flex-shrink: 0; }
+.client-picker-city { width: 100%; min-height: 50px; padding: 0 12px; border: 1px solid var(--line); border-radius: 13px; background: white; color: var(--ink); }
+.client-picker-city-status { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; margin-bottom: 12px; padding: 8px 12px; border: 1px solid #b9dbc8; border-radius: 10px; background: var(--green-soft); color: var(--green-dark); font-size: 12px; }
+.client-picker-city-status p { margin: 0; }
+.client-picker-city-status button { padding: 5px 0; border: 0; background: transparent; color: inherit; font-weight: 750; text-decoration: underline; cursor: pointer; }
 .client-picker-list { min-height: 180px; overflow: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 .client-picker-list > button { min-height: 72px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 11px; align-items: center; padding: 12px; border: 1px solid var(--line); border-radius: 13px; background: white; text-align: left; cursor: pointer; }
 .client-picker-list > button:hover { border-color: #78b596; background: #f6fbf8; }
@@ -1629,6 +1634,8 @@ textarea:focus { border-color: var(--green); }
   .draft-backup-list article { grid-template-columns: auto minmax(0, 1fr); }
   .draft-backup-list article > button { grid-column: 1 / -1; justify-content: center; width: 100%; }
   .client-picker-modal { padding: 20px 15px; max-height: 94vh; border-radius: 16px; }
+  .client-picker-filters { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .client-picker-list { min-height: 0; }
   .group-filter-backdrop { padding: 0; align-items: end; }
   .group-filter-modal { width: 100%; max-height: 88vh; padding: 22px 15px 18px; border-radius: 22px 22px 0 0; }
   .brand-filter-modal { width: 100%; max-height: 78vh; padding: 22px 15px 18px; border-radius: 22px 22px 0 0; }

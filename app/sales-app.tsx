@@ -1187,6 +1187,7 @@ export function SalesApp() {
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [clients, setClients] = useState<Client[]>([]);
   const [orderClients, setOrderClients] = useState<Client[]>([]);
+  const orderClientsRequestRef = useRef(0);
   const [loadingClients, setLoadingClients] = useState(false);
   const [offlineData, setOfflineData] = useState<OfflineSnapshot | null>(null);
   const [online, setOnline] = useState(true);
@@ -1525,12 +1526,14 @@ export function SalesApp() {
   };
 
   const openNewOrder = async (requestedSellerId = sellerId, requestedSellerName = requestedSellerId === sellerId ? sellerName : "") => {
+    const request = ++orderClientsRequestRef.current, epoch = sessionEpochRef.current;
     setOrderSellerId(requestedSellerId);
     setOrderSellerName(requestedSellerName);
     setOrderClients([]);
     pushHistoryView("client-picker", screen === "new" ? "orders" : screen);
     setClientPickerOpen(true);
-    setOrderClients(await loadPortfolio(requestedSellerId));
+    const portfolio = await loadPortfolio(requestedSellerId);
+    if (request === orderClientsRequestRef.current && epoch === sessionEpochRef.current) setOrderClients(portfolio);
   };
 
   const draftKey = sellerId ? `norte-sul-vendas:drafts:${sellerId}` : "";
@@ -2066,6 +2069,7 @@ export function SalesApp() {
       )}
       {clientPickerOpen && (
         <ClientPickerModal
+          key={orderSellerId ?? sellerId}
           clients={orderClients}
           loading={loadingClients}
           sellerName={orderSellerName || sellerName}
@@ -4113,9 +4117,26 @@ function ClientPickerModal({
   onSelect: (client: Partner) => void;
 }) {
   const [query, setQuery] = useState("");
-  const filtered = clients.filter((client) =>
-    `${client.NOMEPARC} ${client.CODPARC} ${client.CGCCPF ?? ""}`.toLowerCase().includes(query.toLowerCase()),
-  );
+  const [city, setCity] = useState("");
+  const normalize = (value: unknown) => String(value ?? "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const { entries, cities } = useMemo(() => {
+    const options = new Map<string, string>();
+    const entries = clients.map(client => {
+      const name = String(client.NOMECID ?? "").trim().replace(/\s+/g, " ");
+      const uf = String(client.UF ?? "").trim().toUpperCase();
+      const cityKey = name ? `${normalize(name)}|${uf}` : "";
+      if (cityKey && !options.has(cityKey)) options.set(cityKey, uf ? `${name} - ${uf}` : name);
+      return { client, cityKey, name: normalize(client.NOMEPARC), document: String(client.CGCCPF ?? "").replace(/\D/g, "") };
+    });
+    return { entries, cities: [...options].sort((a, b) => a[1].localeCompare(b[1], "pt-BR")) };
+  }, [clients]);
+  const cityLabel = cities.find(([key]) => key === city)?.[1];
+  const term = normalize(query);
+  const documentQuery = /^[\d./\s-]+$/.test(term) ? term.replace(/\D/g, "") : "";
+  const filtered = entries.filter(entry => (!cityLabel || entry.cityKey === city) && (
+    entry.name.includes(term) || String(entry.client.CODPARC).includes(term) ||
+    (documentQuery && entry.document.includes(documentQuery))
+  ));
 
   return (
     <div className="modal-backdrop client-picker-backdrop" role="dialog" aria-modal="true" aria-label="Selecionar cliente">
@@ -4124,16 +4145,23 @@ function ClientPickerModal({
           <div><span className="eyebrow">Novo pedido — {sellerName || "Vendedor selecionado"}</span><h2>Selecione o cliente</h2><p>Escolha um cliente da carteira selecionada para iniciar o pedido.</p></div>
           <button className="modal-close" onClick={onClose} aria-label="Fechar"><X size={20} /></button>
         </header>
-        <label className="search-box wide"><Search size={21} /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar por nome, código ou CPF/CNPJ" /></label>
+        <div className="client-picker-filters">
+          <label className="search-box"><Search size={21} aria-hidden="true" /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Buscar por nome, código ou CPF/CNPJ" placeholder="Buscar por nome, código ou CPF/CNPJ" /></label>
+          <select className="client-picker-city" aria-label="Filtrar por cidade" value={cityLabel ? city : ""} onChange={event => setCity(event.target.value)} disabled={loading || !cities.length}>
+            <option value="">Todas as cidades</option>
+            {cities.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </div>
+        {cityLabel && <div className="client-picker-city-status"><p role="status">Filtro de cidade ativo: <strong>{cityLabel}</strong>. Exibindo apenas clientes dessa cidade.</p><button type="button" onClick={() => setCity("")}>Limpar cidade</button></div>}
         <div className="client-picker-list">
-          {loading ? <div className="empty-state"><LoaderCircle className="spin" /> Carregando sua carteira...</div> : filtered.map((client) => (
+          {loading ? <div className="empty-state"><LoaderCircle className="spin" /> Carregando sua carteira...</div> : filtered.map(({ client }) => (
             <button key={client.CODPARC} onClick={() => onSelect(client)}>
               <span className="client-avatar"><Building2 size={20} /></span>
               <span><strong>{client.NOMEPARC}</strong><small>Cód. {client.CODPARC}{client.CGCCPF ? ` · ${client.CGCCPF}` : ""}</small></span>
               <ArrowRight size={18} />
             </button>
           ))}
-          {!loading && !filtered.length && <div className="empty-state">Nenhum cliente encontrado na sua carteira.</div>}
+          {!loading && !filtered.length && <div className="empty-state">{cityLabel ? `Nenhum cliente encontrado em ${cityLabel}.` : "Nenhum cliente encontrado na sua carteira."}</div>}
         </div>
       </section>
     </div>
