@@ -65,6 +65,7 @@ import { GoalsScreen } from './goals-screen';
 import { activeSellers } from './goals-model';
 import { draftBackupContent, draftBackupIdentity, groupDraftBackups } from './draft-backup-model';
 import { canDownloadOrderBoleto, canDownloadOrderNfe, isOrderBilled, orderConferenceLabel } from './order-status';
+import { loadedOrderCatalog } from './order-catalog';
 import {
   getOfflineDrafts,
   getOfflineDraftHistory,
@@ -4369,10 +4370,17 @@ function NewOrderV2({
     Number(item.CODLOCAL) === 1010101
     && (item.CODEMP == null ? companyCode === 1 : Number(item.CODEMP) === companyCode);
 
+  const loadedCatalog = useMemo(() => phase === "products" && offlineData?.seller.sellerId === actingSellerId
+    ? loadedOrderCatalog(offlineData, companyCode, priceCode) : null,
+  [phase, offlineData, actingSellerId, companyCode, priceCode]);
+  const catalogRows: ApiRow[] | null = useMemo(() => showOutOfStock ? loadedCatalog
+    : loadedCatalog?.filter(item => item.DISPONIVEL > 0 && item.VLRVENDA > 0) ?? null,
+  [loadedCatalog, showOutOfStock]);
+
   const offlineGroups = () => {
     if (!offlineData) return [] as ProductGroup[];
     const eligible = new Set(
-      offlineData.products
+      (catalogRows ?? offlineData.products)
         .filter((item) =>
           offlineProductMatchesCompany(item)
           && Number(item.CODTAB) === priceCode
@@ -4418,16 +4426,16 @@ function NewOrderV2({
 
   const offlineBrands = () => {
     const values = new Set<string>();
-    (offlineData?.products ?? [])
+    (catalogRows ?? offlineData?.products ?? [])
       .filter((item) => offlineProductMatchesCompany(item) && Number(item.CODTAB) === priceCode)
       .forEach((item) => values.add(String(item.MARCA || "SEM MARCA")));
     return [...values].sort((left, right) => left.localeCompare(right, "pt-BR")).map((MARCA) => ({ MARCA }));
   };
 
-  const offlineProducts = () => {
+  const filterOfflineProducts = () => {
     const term = normalizeProductSearch(search);
     const tokens = term.split(/\s+/).filter(Boolean);
-    const filtered = (offlineData?.products ?? [])
+    const filtered = (catalogRows ?? offlineData?.products ?? [])
       .filter((item) => {
         if (!offlineProductMatchesCompany(item) || Number(item.CODTAB) !== priceCode) return false;
         if (term) {
@@ -4442,7 +4450,7 @@ function NewOrderV2({
         );
       })
       .sort((left, right) => {
-        if (!term) return String(left.DESCRPROD).localeCompare(String(right.DESCRPROD), "pt-BR");
+        if (!term) return catalogRows ? 0 : String(left.DESCRPROD).localeCompare(String(right.DESCRPROD), "pt-BR");
         const leftCode = String(left.CODPROD);
         const rightCode = String(right.CODPROD);
         const relevance = (item: ApiRow, code: string) =>
@@ -4452,6 +4460,7 @@ function NewOrderV2({
         return relevance(left, leftCode) - relevance(right, rightCode)
           || String(left.DESCRPROD).localeCompare(String(right.DESCRPROD), "pt-BR");
       }) as Product[];
+    if (catalogRows !== null) return filtered;
     const consolidated = new Map<number, Product>();
     filtered.forEach((product) => {
       const current = consolidated.get(Number(product.CODPROD));
@@ -4467,6 +4476,10 @@ function NewOrderV2({
     });
     return [...consolidated.values()];
   };
+  const useLocalProducts = !online || (catalogRows !== null && !productHighlight);
+  const localProducts = useMemo(() => phase === "products" && browseProducts
+    && (useLocalProducts || catalogRows !== null) ? filterOfflineProducts() : [],
+  [phase, browseProducts, useLocalProducts, catalogRows, offlineData, companyCode, priceCode, selectedGroups, brand, search]);
 
   const cartProductCodes = [...new Set(cart.map(item => Number(item.CODPROD)))].sort((a,b) => a-b).join(',');
   const currentPricingKey = duplicatePricingKey(partner.CODPARC, companyCode, priceCode, cart);
@@ -4557,7 +4570,7 @@ function NewOrderV2({
 
   useEffect(() => {
     if (phase !== "products" || !priceCode) return;
-    if (!online) {
+    if (!online || catalogRows !== null) {
       const cachedGroups = offlineGroups();
       setGroups(cachedGroups);
       setBrands(offlineBrands());
@@ -4581,7 +4594,7 @@ function NewOrderV2({
         else setError(err.message);
       });
     return () => { active = false; };
-  }, [phase, priceCode, companyCode, brand, partner.CODPARC, actingSellerId, online, offlineData, showOutOfStock]);
+  }, [phase, priceCode, companyCode, brand, partner.CODPARC, actingSellerId, online, offlineData, showOutOfStock, catalogRows]);
 
   useEffect(() => {
     setProducts([]);
@@ -4589,22 +4602,20 @@ function NewOrderV2({
     setHasMoreProducts(false);
     setLoadingMoreProducts(false);
     const shouldLoad = phase === "products" && !!priceCode && !!companyCode && browseProducts;
-    setLoadingProducts(shouldLoad);
+    setLoadingProducts(shouldLoad && !useLocalProducts);
     if (!shouldLoad) return;
     const controller = new AbortController();
     catalogRequestRef.current = controller;
+    if (useLocalProducts) {
+      setError("");
+      setProducts(localProducts.slice(0, PRODUCT_PAGE_SIZE));
+      setHasMoreProducts(localProducts.length > PRODUCT_PAGE_SIZE);
+      return () => controller.abort();
+    }
     const timer = window.setTimeout(() => {
       setLoadingProducts(true);
       setHasMoreProducts(false);
       setError("");
-      if (!online) {
-        const cached = offlineProducts();
-        setProducts(cached.slice(0, PRODUCT_PAGE_SIZE));
-        setProductPage(1);
-        setHasMoreProducts(cached.length > PRODUCT_PAGE_SIZE);
-        setLoadingProducts(false);
-        return;
-      }
       const params = new URLSearchParams({
         kind: "products",
         partner: String(partner.CODPARC),
@@ -4628,29 +4639,28 @@ function NewOrderV2({
         })
         .catch((err) => {
           if (controller.signal.aborted) return;
-          const cached = offlineProducts();
+          const cached = catalogRows === null ? filterOfflineProducts() : localProducts;
           if (cached.length) {
             setProducts(cached.slice(0, PRODUCT_PAGE_SIZE));
             setProductPage(1);
-            setHasMoreProducts(cached.length > PRODUCT_PAGE_SIZE);
+            setHasMoreProducts(false);
           }
           else setError(err.message);
         })
         .finally(() => { if (!controller.signal.aborted) setLoadingProducts(false); });
     }, 220);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [phase, selectedGroups.join(","), brand, search, productHighlight, priceCode, companyCode, partner.CODPARC, actingSellerId, online, offlineData, browseProducts, showOutOfStock]);
+  }, [phase, selectedGroups.join(","), brand, search, productHighlight, priceCode, companyCode, partner.CODPARC, actingSellerId, useLocalProducts, localProducts, browseProducts, showOutOfStock]);
 
   const loadMoreProducts = () => {
     const signal = catalogRequestRef.current?.signal;
     if (!signal || signal.aborted || loadingProducts || loadingMoreProducts || !hasMoreProducts) return;
     const nextPage = productPage + 1;
     setLoadingMoreProducts(true);
-    if (!online) {
-      const cached = offlineProducts();
-      setProducts(cached.slice(0, nextPage * PRODUCT_PAGE_SIZE));
+    if (useLocalProducts) {
+      setProducts(localProducts.slice(0, nextPage * PRODUCT_PAGE_SIZE));
       setProductPage(nextPage);
-      setHasMoreProducts(cached.length > nextPage * PRODUCT_PAGE_SIZE);
+      setHasMoreProducts(localProducts.length > nextPage * PRODUCT_PAGE_SIZE);
       setLoadingMoreProducts(false);
       return;
     }
@@ -4687,7 +4697,7 @@ function NewOrderV2({
     }, { rootMargin: "180px" });
     observer.observe(target);
     return () => observer.disconnect();
-  }, [hasMoreProducts, loadingProducts, loadingMoreProducts, productPage, products.length, phase, selectedGroups.join(","), brand, search, productHighlight, priceCode, companyCode, actingSellerId, online]);
+  }, [hasMoreProducts, loadingProducts, loadingMoreProducts, productPage, products.length, localProducts, useLocalProducts, phase, selectedGroups.join(","), brand, search, productHighlight, priceCode, companyCode, actingSellerId]);
 
   useLayoutEffect(() => {
     void onSaveDraft(currentDraft()).catch(() => {
@@ -5007,7 +5017,7 @@ function NewOrderV2({
                 <div className="product-catalog-options"><label><input type="checkbox" checked={showOutOfStock} onChange={event => updateOutOfStockPreference(event.target.checked)} /> Mostrar itens sem estoque</label></div>
               </details>
             </div>
-            {showOutOfStock && !online && <p className="product-catalog-note">O catálogo completo está disponível online. Você está vendo os itens da última carga.</p>}
+            {showOutOfStock && !online && loadedCatalog === null && <p className="product-catalog-note">Faça uma nova carga online para ver também os itens sem estoque.</p>}
             <div className="compact-product-filters">
               <div className="product-filter-tabs" role="group" aria-label="Filtros dos produtos">
                 <button className={brand ? "active" : ""} onClick={openBrandFilter}>

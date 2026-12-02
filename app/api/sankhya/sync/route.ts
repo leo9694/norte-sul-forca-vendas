@@ -26,7 +26,7 @@ export async function GET(request: Request) {
     `;
     const tables = await executeQuery(session, `${customerTablesSql} ORDER BY CODEMP, NOMETAB, CODTAB`);
 
-    const [clients, partnerCompanies, orders, negotiations, operations, products, productGroups, promotions, basePrices] = await Promise.all([
+    const [clients, partnerCompanies, orders, negotiations, operations, products, productGroups, promotions, basePrices, catalogProducts, catalogStock] = await Promise.all([
       executeQuery(session, `
         SELECT P.CODPARC, P.NOMEPARC, P.RAZAOSOCIAL, P.CGC_CPF AS CGCCPF,
                EN.NOMEEND ENDERECO, P.NUMEND, P.COMPLEMENTO, B.NOMEBAI BAIRRO, P.CEP,
@@ -170,12 +170,36 @@ export async function GET(request: Request) {
       `),
       loadPromotions(session),
       tables.length ? executeQuery(session, orderPricesSql(customerTablesSql)) : [],
+      tables.length ? executeQuery(session, `
+        SELECT P.CODPROD, P.DESCRPROD, P.REFERENCIA, P.CODVOL, P.AGRUPMIN, P.CODGRUPOPROD,
+               NVL(TRIM(P.MARCA), 'SEM MARCA') MARCA
+          FROM TGFPRO P
+         WHERE P.ATIVO = 'S' AND P.AD_MOBILIDADE = 'S'
+         ORDER BY P.CODPROD
+      `) : [],
+      tables.length ? executeQuery(session, `
+        SELECT CODEMP, CODPROD, SUM(DISPONIVEL) DISPONIVEL
+          FROM (
+            SELECT E.CODEMP, E.CODPROD, E.CONTROLE,
+                   SUM(E.ESTOQUE - E.RESERVADO) DISPONIVEL
+              FROM TGFEST E
+              JOIN TGFPRO P ON P.CODPROD = E.CODPROD AND P.ATIVO = 'S' AND P.AD_MOBILIDADE = 'S'
+             WHERE E.CODEMP IN (SELECT CODEMP FROM (${customerTablesSql}))
+               AND E.CODLOCAL = 1010101 AND E.ATIVO = 'S'
+             GROUP BY E.CODEMP, E.CODPROD, E.CONTROLE
+             HAVING SUM(E.ESTOQUE - E.RESERVADO) > 0
+          )
+         GROUP BY CODEMP, CODPROD
+         ORDER BY CODEMP, CODPROD
+      `) : [],
     ]);
 
     return Response.json({
       version: 1,
       promotions,
       basePrices,
+      catalogProducts,
+      catalogStock,
       syncedAt: Date.now(),
       seller: {
         user: session.user,

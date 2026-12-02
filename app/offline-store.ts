@@ -8,6 +8,8 @@ export type OfflineSnapshot = {
   version: 1;
   promotions?: Promotions;
   basePrices?: OfflineRow[];
+  catalogProducts?: OfflineRow[];
+  catalogStock?: OfflineRow[];
   syncedAt: number;
   seller: {
     user: string;
