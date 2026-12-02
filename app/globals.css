@@ -1572,8 +1572,12 @@ textarea:focus { border-color: var(--green); }
   .product-price { grid-area: price; align-self: center; text-align: left; }
   .product-price strong { font-size: 14px; }
   .product-price small { display: inline; margin-left: 4px; }
-  .add-button, .quantity, .product-order-controls { grid-area: action; width: 104px; align-self: center; }
-  .product-order-controls { width: 168px; grid-template-columns: 100px 62px; }
+  .product-list article > :is(.add-button, .quantity, .product-order-controls) { grid-area: action; width: 104px; align-self: center; }
+  .product-list article.selected:has(> .product-order-controls) { grid-template-areas: "image info info" "image price price" "action action action"; }
+  .product-list article > .product-order-controls { width: 100%; grid-template-columns: minmax(0, 1fr) 70px; }
+  .product-order-controls > .quantity { min-width: 0; grid-template-columns: 40px minmax(0, 1fr) 40px; }
+  .product-order-controls > .quantity, .product-order-controls .item-adjustment input { height: 40px; }
+  .product-order-controls .item-adjustment b { bottom: 13px; }
   .product-order-controls .item-adjustment span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .product-details-backdrop { padding: 12px; align-items: center; }
   .product-details-modal { width: min(100%, 520px); max-height: calc(100dvh - 24px); padding: 20px 14px 16px; border-radius: 20px; }

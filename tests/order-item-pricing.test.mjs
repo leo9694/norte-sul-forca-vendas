@@ -95,11 +95,18 @@ test('product card displays the final unit price above a smaller red table price
   assert.ok(row);
   const js=compile(`const row = ${row.getText(ast)};`);
   const icon=()=>React.createElement('svg'), noop=()=>{};
+  let selected;
   const render=new Function('React','promotionalProduct','adjustedUnitPrice','cartItemOf','quantityOf','money','setProductImagePreview','productImageUrl','Sprout','PackageCheck','openProductDetails','setQuantity','Minus','Plus','OrderAdjustmentField','setAdjustment',js+';return row;')(
-    React,()=>golden,adjustedUnitPrice,()=>golden,()=>10,value=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(value),noop,()=>'/product.png',icon,icon,noop,noop,icon,icon,OrderAdjustmentField,noop);
+    React,()=>golden,adjustedUnitPrice,()=>selected,()=>selected?.quantity||0,value=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(value),noop,()=>'/product.png',icon,icon,noop,noop,icon,icon,OrderAdjustmentField,noop);
+  assert.match(renderToStaticMarkup(render(golden)),/class="add-button".*Adicionar/);
+  selected=golden;
   const html=renderToStaticMarkup(render(golden));
   assert.match(html,/<strong>R\$\s3,79<\/strong><small class="product-table-price">Tabela: R\$\s4,49<\/small>/);
+  assert.match(html,/aria-label="Diminuir quantidade de Golden".*<strong>10<\/strong>.*aria-label="Aumentar quantidade de Golden"/);
   const css=await readFile(new URL('../app/globals.css',import.meta.url),'utf8');
+  assert.doesNotMatch(css,/^\s*\.add-button, \.quantity, .*grid-area: action/m);
+  assert.match(css,/\.product-list article > :is\(\.add-button, \.quantity, \.product-order-controls\) \{ grid-area: action/);
+  assert.match(css,/\.product-list article\.selected:has\(> \.product-order-controls\).*"action action action"/);
   assert.match(css,/\.product-price \.product-table-price \{[^}]*color: #b13c35;[^}]*font-size: 9px/);
   assert.match(css,/\.review-unit-prices \{[^}]*font-size: 10px/);
 });
