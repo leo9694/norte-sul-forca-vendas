@@ -5035,23 +5035,23 @@ function NewOrderV2({
 
         {phase === "products" && (
           <section className="form-section products-section">
-            <div className="product-catalog-toolbar">
-              <details className="product-catalog-settings">
-                <summary className="icon-button" aria-label="Configurações do catálogo" title="Configurações do catálogo"><Settings size={19} /></summary>
-                <div className="product-catalog-options"><label><input type="checkbox" checked={showOutOfStock} onChange={event => updateOutOfStockPreference(event.target.checked)} /> Mostrar itens sem estoque</label></div>
-              </details>
-            </div>
-            {showOutOfStock && !online && loadedCatalog === null && <p className="product-catalog-note">Faça uma nova carga online para ver também os itens sem estoque.</p>}
             <div className="compact-product-filters">
-              <div className="product-filter-tabs" role="group" aria-label="Filtros dos produtos">
-                <button className={brand ? "active" : ""} onClick={openBrandFilter}>
-                  Marca{brand && <span className="filter-active-dot" />}
-                </button>
-                <span />
-                <button className={selectedGroups.length ? "active" : ""} onClick={openGroupFilter}>
-                  Grupo{selectedGroups.length > 0 && <small>{selectedGroups.length}</small>}
-                </button>
+              <div className="product-catalog-filter-row">
+                <div className="product-filter-tabs" role="group" aria-label="Filtros dos produtos">
+                  <button className={brand ? "active" : ""} onClick={openBrandFilter}>
+                    Marca{brand && <span className="filter-active-dot" />}
+                  </button>
+                  <span />
+                  <button className={selectedGroups.length ? "active" : ""} onClick={openGroupFilter}>
+                    Grupo{selectedGroups.length > 0 && <small>{selectedGroups.length}</small>}
+                  </button>
+                </div>
+                <details className="product-catalog-settings">
+                  <summary className="icon-button" aria-label="Configurações do catálogo" title="Configurações do catálogo"><Settings size={19} /></summary>
+                  <div className="product-catalog-options"><label><input type="checkbox" checked={showOutOfStock} onChange={event => updateOutOfStockPreference(event.target.checked)} /> Mostrar itens sem estoque</label></div>
+                </details>
               </div>
+              {showOutOfStock && !online && loadedCatalog === null && <p className="product-catalog-note">Faça uma nova carga online para ver também os itens sem estoque.</p>}
               <div className="product-filter-tabs product-highlight-tabs" role="group" aria-label="Destaques dos produtos">
                 <button className={productHighlight === "promotion" ? "active" : ""} onClick={() => setProductHighlight((current) => current === "promotion" ? "" : "promotion")}>Promoções</button><span />
                 <button className={productHighlight === "lastPurchase" ? "active" : ""} onClick={() => setProductHighlight((current) => current === "lastPurchase" ? "" : "lastPurchase")}>Última compra</button><span />

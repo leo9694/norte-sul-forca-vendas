@@ -789,9 +789,9 @@ textarea:focus { border-color: var(--green); }
 }
 .group-filter-button:hover, .group-filter-button:focus-visible { border-color: var(--green); outline: 0; box-shadow: 0 0 0 4px rgba(8,122,77,.08); }
 .compact-product-filters { display: grid; gap: 14px; margin-bottom: 18px; }
-.product-catalog-toolbar { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.product-catalog-filter-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: inherit; }
 .product-catalog-settings { position: relative; }
-.product-catalog-settings summary { list-style: none; }
+.product-catalog-settings summary { list-style: none; width: 48px; height: 100%; min-height: 44px; }
 .product-catalog-settings summary::-webkit-details-marker { display: none; }
 .product-catalog-options { position: absolute; z-index: 2; top: calc(100% + 6px); right: 0; width: max-content; max-width: 75vw; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: white; box-shadow: var(--shadow); }
 .product-catalog-options label { display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; }
