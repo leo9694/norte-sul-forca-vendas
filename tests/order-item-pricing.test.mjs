@@ -98,7 +98,14 @@ test('product card displays the final unit price above a smaller red table price
   let selected;
   const render=new Function('React','promotionalProduct','adjustedUnitPrice','cartItemOf','quantityOf','money','setProductImagePreview','productImageUrl','Sprout','PackageCheck','openProductDetails','setQuantity','Minus','Plus','OrderAdjustmentField','setAdjustment',js+';return row;')(
     React,()=>golden,adjustedUnitPrice,()=>selected,()=>selected?.quantity||0,value=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(value),noop,()=>'/product.png',icon,icon,noop,noop,icon,icon,OrderAdjustmentField,noop);
-  assert.match(renderToStaticMarkup(render(golden)),/class="add-button".*Adicionar/);
+  const available=renderToStaticMarkup(render({...golden,DISPONIVEL:16}));
+  assert.match(available,/class="add-button".*Adicionar/);
+  assert.match(available,/<strong>16<\/strong> disponíveis/);
+  const outOfStock=renderToStaticMarkup(render({...golden,DISPONIVEL:0}));
+  assert.match(outOfStock,/class="product-stock out-of-stock">Sem estoque/);
+  assert.doesNotMatch(outOfStock,/disponíveis|class="add-button" disabled/);
+  const noPrice=renderToStaticMarkup(render({...golden,DISPONIVEL:0,VLRVENDA:null}));
+  assert.match(noPrice,/Sem preço na tabela.*class="add-button" disabled=""/);
   selected=golden;
   const html=renderToStaticMarkup(render(golden));
   assert.match(html,/<strong>R\$\s3,79<\/strong><small class="product-table-price">Tabela: R\$\s4,49<\/small>/);
@@ -109,4 +116,20 @@ test('product card displays the final unit price above a smaller red table price
   assert.match(css,/\.product-list article\.selected:has\(> \.product-order-controls\).*"action action action"/);
   assert.match(css,/\.product-price \.product-table-price \{[^}]*color: #b13c35;[^}]*font-size: 9px/);
   assert.match(css,/\.review-unit-prices \{[^}]*font-size: 10px/);
+});
+
+test('out of stock preference is saved separately for each signed-in user',()=>{
+  const flow=ast.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='NewOrderV2');
+  const declarations=['catalogSettingsKey','showOutOfStock','updateOutOfStockPreference'].map(name=>
+    flow.body.statements.find(node=>ts.isVariableStatement(node)&&node.declarationList.declarations.some(d=>d.name.getText(ast).includes(name))));
+  const code=compile(declarations.map(d=>d.getText(ast)).join('\n'));
+  const storage=new Map();
+  const read=new Function('currentUserId','useState','localStorage',code+';return {showOutOfStock,updateOutOfStockPreference};');
+  const open=userId=>read(userId,init=>[init(),()=>{}],{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)});
+  assert.equal(open(7).showOutOfStock,false);
+  open(7).updateOutOfStockPreference(true);
+  assert.equal(open(7).showOutOfStock,true);
+  assert.equal(open(8).showOutOfStock,false);
+  open(7).updateOutOfStockPreference(false);
+  assert.equal(open(7).showOutOfStock,false);
 });

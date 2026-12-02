@@ -663,11 +663,29 @@ export async function GET(request: Request) {
       const priceCode = numeric(url.searchParams.get("priceCode"));
       const company = numeric(url.searchParams.get("company"));
       const brand = safeSearch(url.searchParams.get("brand"));
+      const includeOutOfStock = url.searchParams.get("includeOutOfStock") === "1";
       if (!partner || !priceCode || !company) {
         return Response.json({ error: "Selecione o cliente, a empresa e a tabela de preço." }, { status: 400 });
       }
       const brandFilter = brand ? `AND UPPER(TRIM(P.MARCA)) = '${brand}'` : "";
-      const eligibleItems = `
+      const customerScope = `AND EXISTS (
+               SELECT 1
+                 FROM TGFPAR CL
+                JOIN TGFPAEM PE ON PE.CODPARC = CL.CODPARC AND PE.CODEMP = ${company}
+                WHERE CL.CODPARC = ${partner}
+                  AND CL.CODVEND = ${dashboardSellerId}
+                  AND CL.CLIENTE = 'S'
+                  AND CL.ATIVO = 'S'
+                  AND PE.CODTAB = ${priceCode}
+             )`;
+      const eligibleItems = includeOutOfStock ? `
+        WITH ITENS AS (
+          SELECT P.CODGRUPOPROD, NVL(TRIM(P.MARCA), 'SEM MARCA') MARCA, 1 RN, 1 VLRVENDA
+            FROM TGFPRO P
+           WHERE P.ATIVO = 'S' AND P.AD_MOBILIDADE = 'S'
+             ${brandFilter}
+             ${customerScope}
+        )` : `
         WITH ${priceInheritanceCtes()}, ESTOQUE AS (
           SELECT CODPROD, CODLOCAL, CONTROLE,
                  SUM(ESTOQUE - RESERVADO) DISPONIVEL
@@ -706,16 +724,7 @@ export async function GET(request: Request) {
            WHERE P.ATIVO = 'S'
              AND P.AD_MOBILIDADE = 'S'
              ${brandFilter}
-             AND EXISTS (
-               SELECT 1
-                 FROM TGFPAR CL
-                JOIN TGFPAEM PE ON PE.CODPARC = CL.CODPARC AND PE.CODEMP = ${company}
-                WHERE CL.CODPARC = ${partner}
-                  AND CL.CODVEND = ${dashboardSellerId}
-                  AND CL.CLIENTE = 'S'
-                  AND CL.ATIVO = 'S'
-                  AND PE.CODTAB = ${priceCode}
-             )
+             ${customerScope}
         )
       `;
       const [rows, brands] = await Promise.all([
@@ -793,6 +802,7 @@ export async function GET(request: Request) {
       const partner = numeric(url.searchParams.get("partner"));
       const priceCode = numeric(url.searchParams.get("priceCode"));
       const company = numeric(url.searchParams.get("company"));
+      const includeOutOfStock = url.searchParams.get("includeOutOfStock") === "1";
       const productGroups = (url.searchParams.get("groups") ?? url.searchParams.get("group") ?? "")
         .split(",")
         .map((value) => numeric(value))
@@ -805,7 +815,7 @@ export async function GET(request: Request) {
       const firstProductRow = (productPage - 1) * productLimit + 1;
       const lastProductRow = productPage * productLimit;
       if (!partner || !priceCode || !company) return Response.json({ error: "Selecione o cliente, a empresa e a tabela." }, { status: 400 });
-      if (!productGroups.length && !brand && !search && !highlight) return Response.json({ rows: [] });
+      if (!includeOutOfStock && !productGroups.length && !brand && !search && !highlight) return Response.json({ rows: [] });
       const normalizedSearch = search.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
       const searchTokens = normalizedSearch.split(/\s+/).filter(Boolean).slice(0, 6);
       const searchableText = `TRANSLATE(UPPER(NVL(P.DESCRPROD, '') || ' ' || NVL(P.REFERENCIA, '') || ' ' || NVL(P.MARCA, '')), 'ÁÀÃÂÄÉÈÊËÍÌÎÏÓÒÕÔÖÚÙÛÜÇ', 'AAAAAEEEEIIIIOOOOOUUUUC')`;
@@ -824,8 +834,11 @@ export async function GET(request: Request) {
             ? "AND MV.CODPROD IS NOT NULL"
             : "";
       const productOrder = highlight === "bestSellers"
-        ? "RELEVANCIA, SALES_FREQUENCY DESC, DESCRPROD, DISPONIVEL DESC"
-        : "RELEVANCIA, DESCRPROD, DISPONIVEL DESC";
+        ? "RELEVANCIA, SALES_FREQUENCY DESC, DESCRPROD, DISPONIVEL DESC, CODPROD"
+        : "RELEVANCIA, DESCRPROD, DISPONIVEL DESC, CODPROD";
+      const stockJoin = includeOutOfStock ? "LEFT JOIN" : "JOIN";
+      const stockLocation = includeOutOfStock ? "NVL(E.CODLOCAL, 1010101)" : "E.CODLOCAL";
+      const pricedLotOrder = includeOutOfStock ? "CASE WHEN VLRVENDA > 0 THEN 0 ELSE 1 END, " : "";
       const bestSellersCte = highlight === "bestSellers" ? `,
         MAIS_VENDIDOS AS (
           SELECT I.CODPROD, SUM(I.QTDNEG) SALES_FREQUENCY
@@ -870,7 +883,8 @@ export async function GET(request: Request) {
         ITENS AS (
           SELECT P.CODPROD, P.DESCRPROD, P.REFERENCIA, P.CODVOL, P.CODGRUPOPROD, P.AGRUPMIN,
                  NVL(TRIM(P.MARCA), 'SEM MARCA') MARCA,
-                 E.CODLOCAL, E.CONTROLE, E.DTFABRICACAO, E.DTVAL, E.DISPONIVEL,
+                 ${stockLocation} CODLOCAL, NVL(TRIM(E.CONTROLE), ' ') CONTROLE,
+                 E.DTFABRICACAO, E.DTVAL, NVL(E.DISPONIVEL, 0) DISPONIVEL,
                  ${priceCode} CODTAB, PR.NUTAB, PR.VLRVENDA,
                  ${highlight === "bestSellers" ? "MV.SALES_FREQUENCY" : "0"} SALES_FREQUENCY,
                  ${relevance} RELEVANCIA,
@@ -881,9 +895,9 @@ export async function GET(request: Request) {
                             CASE WHEN PR.CONTROLE = NVL(TRIM(E.CONTROLE), ' ') THEN 1 ELSE 0 END DESC
                  ) RN
             FROM TGFPRO P
-            JOIN ESTOQUE E ON E.CODPROD = P.CODPROD
-            JOIN PRECOS PR ON PR.CODPROD = P.CODPROD
-                           AND (PR.CODLOCAL = E.CODLOCAL OR PR.CODLOCAL = 0)
+            ${stockJoin} ESTOQUE E ON E.CODPROD = P.CODPROD
+            ${stockJoin} PRECOS PR ON PR.CODPROD = P.CODPROD
+                           AND (PR.CODLOCAL = ${stockLocation} OR PR.CODLOCAL = 0)
                            AND (PR.CONTROLE = NVL(TRIM(E.CONTROLE), ' ') OR PR.CONTROLE = ' ')
             ${bestSellersJoin}
            WHERE P.ATIVO = 'S'
@@ -900,13 +914,13 @@ export async function GET(request: Request) {
                  MIN(CODLOCAL) KEEP (DENSE_RANK FIRST ORDER BY DTVAL NULLS LAST, CODLOCAL, CONTROLE) CODLOCAL,
                  MIN(CONTROLE) KEEP (DENSE_RANK FIRST ORDER BY DTVAL NULLS LAST, CODLOCAL, CONTROLE) CONTROLE,
                  MIN(CODTAB) KEEP (DENSE_RANK FIRST ORDER BY DTVAL NULLS LAST, CODLOCAL, CONTROLE) CODTAB,
-                 MIN(NUTAB) KEEP (DENSE_RANK FIRST ORDER BY DTVAL NULLS LAST, CODLOCAL, CONTROLE) NUTAB,
-                 MIN(VLRVENDA) KEEP (DENSE_RANK FIRST ORDER BY DTVAL NULLS LAST, CODLOCAL, CONTROLE) VLRVENDA,
+                 MIN(NUTAB) KEEP (DENSE_RANK FIRST ORDER BY ${pricedLotOrder}DTVAL NULLS LAST, CODLOCAL, CONTROLE) NUTAB,
+                 MIN(VLRVENDA) KEEP (DENSE_RANK FIRST ORDER BY ${pricedLotOrder}DTVAL NULLS LAST, CODLOCAL, CONTROLE) VLRVENDA,
                  MAX(SALES_FREQUENCY) SALES_FREQUENCY,
                  MIN(RELEVANCIA) RELEVANCIA
             FROM ITENS
            WHERE RN = 1
-             AND VLRVENDA > 0
+             ${includeOutOfStock ? "" : "AND VLRVENDA > 0"}
              AND EXISTS (
                SELECT 1
                  FROM TGFPAR CL

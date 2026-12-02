@@ -37,6 +37,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Settings,
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
@@ -1987,7 +1988,8 @@ export function SalesApp() {
           />
         ) : (
           <NewOrderV2
-            key={activeDraft?.id ?? `new-${startingPartner?.CODPARC}`}
+            key={`${userId}:${activeDraft?.id ?? `new-${startingPartner?.CODPARC}`}`}
+            currentUserId={userId}
             partner={startingPartner!}
             draft={activeDraft}
             preparedDuplicate={preparedDuplicate?.draftId === activeDraft?.id ? preparedDuplicate : null}
@@ -4114,6 +4116,7 @@ function ClientPickerModal({
 }
 
 function NewOrderV2({
+  currentUserId,
   partner,
   draft,
   preparedDuplicate,
@@ -4127,6 +4130,7 @@ function NewOrderV2({
   onSaved,
   onSent,
 }: {
+  currentUserId: number;
   partner: Partner;
   draft: OrderDraft | null;
   preparedDuplicate: PreparedDuplicate | null;
@@ -4153,6 +4157,15 @@ function NewOrderV2({
   const [products, setProducts] = useState<Product[]>([]);
   const [productPage, setProductPage] = useState(1);
   const [hasMoreProducts, setHasMoreProducts] = useState(false);
+  const catalogSettingsKey = `norte-sul-vendas:catalog:show-out-of-stock:${currentUserId}`;
+  const [showOutOfStock, setShowOutOfStock] = useState(() => {
+    try { return localStorage.getItem(catalogSettingsKey) === "1"; } catch { return false; }
+  });
+  const updateOutOfStockPreference = (enabled: boolean) => {
+    setShowOutOfStock(enabled);
+    try { localStorage.setItem(catalogSettingsKey, enabled ? "1" : "0"); } catch { /* A preferência vale na sessão atual. */ }
+  };
+  const catalogRequestRef = useRef<AbortController | null>(null);
   const [priceCode, setPriceCode] = useState(Number(draft?.priceCode || 0));
   const [negotiation, setNegotiation] = useState(Number(draft?.negotiation || 0));
   const [observation, setObservation] = useState(draft?.observation ?? "");
@@ -4192,6 +4205,7 @@ function NewOrderV2({
   const [showBrandFilter, setShowBrandFilter] = useState(false);
   const [search, setSearch] = useState("");
   const [productHighlight, setProductHighlight] = useState<"" | "promotion" | "lastPurchase" | "bestSellers">("");
+  const browseProducts = showOutOfStock || Boolean(selectedGroups.length || brand || search.trim() || productHighlight);
   const [loading, setLoading] = useState(true);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [loadingMoreProducts, setLoadingMoreProducts] = useState(false);
@@ -4550,28 +4564,35 @@ function NewOrderV2({
       setExpandedGroups([]);
       return;
     }
+    let active = true;
     api<{ rows: ProductGroup[]; brands: ProductBrand[] }>(
-      `/api/sankhya/data?kind=productGroups&partner=${partner.CODPARC}&priceCode=${priceCode}&company=${companyCode}&brand=${encodeURIComponent(brand)}&seller=${actingSellerId}`,
+      `/api/sankhya/data?kind=productGroups&partner=${partner.CODPARC}&priceCode=${priceCode}&company=${companyCode}&brand=${encodeURIComponent(brand)}&seller=${actingSellerId}&includeOutOfStock=${Number(showOutOfStock)}`,
     )
       .then((result) => {
+        if (!active) return;
         setGroups(result.rows);
         setBrands(result.brands);
         setExpandedGroups([]);
       })
       .catch((err) => {
+        if (!active) return;
         const cached = offlineGroups();
         if (cached.length) setGroups(cached);
         else setError(err.message);
       });
-  }, [phase, priceCode, companyCode, brand, partner.CODPARC, actingSellerId, online, offlineData]);
+    return () => { active = false; };
+  }, [phase, priceCode, companyCode, brand, partner.CODPARC, actingSellerId, online, offlineData, showOutOfStock]);
 
   useEffect(() => {
-    if (phase !== "products" || (!selectedGroups.length && !brand && !search.trim() && !productHighlight)) {
-      setProducts([]);
-      setProductPage(1);
-      setHasMoreProducts(false);
-      return;
-    }
+    setProducts([]);
+    setProductPage(1);
+    setHasMoreProducts(false);
+    setLoadingMoreProducts(false);
+    const shouldLoad = phase === "products" && !!priceCode && !!companyCode && browseProducts;
+    setLoadingProducts(shouldLoad);
+    if (!shouldLoad) return;
+    const controller = new AbortController();
+    catalogRequestRef.current = controller;
     const timer = window.setTimeout(() => {
       setLoadingProducts(true);
       setHasMoreProducts(false);
@@ -4594,16 +4615,19 @@ function NewOrderV2({
         q: search,
         seller: String(actingSellerId),
         highlight: productHighlight,
+        includeOutOfStock: String(Number(showOutOfStock)),
         page: "1",
         limit: String(PRODUCT_PAGE_SIZE),
       });
-      api<{ rows: Product[]; hasMore: boolean }>(`/api/sankhya/data?${params}`)
+      api<{ rows: Product[]; hasMore: boolean }>(`/api/sankhya/data?${params}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]) })
         .then((result) => {
+          if (controller.signal.aborted) return;
           setProducts(result.rows);
           setProductPage(1);
           setHasMoreProducts(result.hasMore);
         })
         .catch((err) => {
+          if (controller.signal.aborted) return;
           const cached = offlineProducts();
           if (cached.length) {
             setProducts(cached.slice(0, PRODUCT_PAGE_SIZE));
@@ -4612,13 +4636,14 @@ function NewOrderV2({
           }
           else setError(err.message);
         })
-        .finally(() => setLoadingProducts(false));
+        .finally(() => { if (!controller.signal.aborted) setLoadingProducts(false); });
     }, 220);
-    return () => window.clearTimeout(timer);
-  }, [phase, selectedGroups.join(","), brand, search, productHighlight, priceCode, companyCode, partner.CODPARC, actingSellerId, online, offlineData]);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [phase, selectedGroups.join(","), brand, search, productHighlight, priceCode, companyCode, partner.CODPARC, actingSellerId, online, offlineData, browseProducts, showOutOfStock]);
 
   const loadMoreProducts = () => {
-    if (loadingProducts || loadingMoreProducts || !hasMoreProducts) return;
+    const signal = catalogRequestRef.current?.signal;
+    if (!signal || signal.aborted || loadingProducts || loadingMoreProducts || !hasMoreProducts) return;
     const nextPage = productPage + 1;
     setLoadingMoreProducts(true);
     if (!online) {
@@ -4639,17 +4664,19 @@ function NewOrderV2({
       q: search,
       seller: String(actingSellerId),
       highlight: productHighlight,
+      includeOutOfStock: String(Number(showOutOfStock)),
       page: String(nextPage),
       limit: String(PRODUCT_PAGE_SIZE),
     });
-    api<{ rows: Product[]; hasMore: boolean }>(`/api/sankhya/data?${params}`)
+    api<{ rows: Product[]; hasMore: boolean }>(`/api/sankhya/data?${params}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]) })
       .then((result) => {
+        if (signal.aborted) return;
         setProducts((current) => [...current, ...result.rows]);
         setProductPage(nextPage);
         setHasMoreProducts(result.hasMore);
       })
-      .catch((err) => setError(err.message))
-      .finally(() => setLoadingMoreProducts(false));
+      .catch((err) => { if (!signal.aborted) setError(err.message); })
+      .finally(() => { if (!signal.aborted) setLoadingMoreProducts(false); });
   };
 
   useEffect(() => {
@@ -4669,6 +4696,7 @@ function NewOrderV2({
   }, [phase, companyCode, operation, priceCode, negotiation, observation, cart]);
 
   const setQuantity = (product: Product, change: number) => {
+    if (change > 0 && !(Number(product.VLRVENDA) > 0)) return;
     setCart((current) => {
       const existing = current.includes(product as CartItem) ? product as CartItem : current.find(item => Number(item.CODPROD)===Number(product.CODPROD));
       const grouping = Math.max(Number(product.AGRUPMIN || 1), 1);
@@ -4973,6 +5001,13 @@ function NewOrderV2({
 
         {phase === "products" && (
           <section className="form-section products-section">
+            <div className="product-catalog-toolbar">
+              <details className="product-catalog-settings">
+                <summary className="icon-button" aria-label="Configurações do catálogo" title="Configurações do catálogo"><Settings size={19} /></summary>
+                <div className="product-catalog-options"><label><input type="checkbox" checked={showOutOfStock} onChange={event => updateOutOfStockPreference(event.target.checked)} /> Mostrar itens sem estoque</label></div>
+              </details>
+            </div>
+            {showOutOfStock && !online && <p className="product-catalog-note">O catálogo completo está disponível online. Você está vendo os itens da última carga.</p>}
             <div className="compact-product-filters">
               <div className="product-filter-tabs" role="group" aria-label="Filtros dos produtos">
                 <button className={brand ? "active" : ""} onClick={openBrandFilter}>
@@ -5000,25 +5035,27 @@ function NewOrderV2({
               </span>
             </div>
             <div className="product-list">
-              {!selectedGroups.length && !brand && !search.trim() && !productHighlight ? <div className="empty-state product-filter-empty"><Filter size={22} /> Selecione uma marca, grupo ou pesquise um produto</div> :
+              {!browseProducts ? <div className="empty-state product-filter-empty"><Filter size={22} /> Selecione uma marca, grupo ou pesquise um produto</div> :
                 loadingProducts ? <div className="empty-state"><LoaderCircle className="spin" /> Consultando tabela, estoque e mobilidade...</div> :
                   products.map((product) => {
                     const priced = promotionalProduct(product);
                     const finalPrice = adjustedUnitPrice(priced);
                     const selected = cartItemOf(product);
+                    const inStock = Number(product.DISPONIVEL) > 0;
+                    const hasPrice = Number(product.VLRVENDA) > 0;
                     return (
                     <article key={product.CODPROD} className={quantityOf(product) ? "selected" : ""}>
                       <button className="product-icon product-image-button" onClick={() => setProductImagePreview(product)} aria-label={`Ampliar imagem de ${product.DESCRPROD}`}><Sprout size={22} /><img src={productImageUrl(product)} alt="" onError={(event) => event.currentTarget.remove()} /></button>
-                      <div className="product-info"><button className="product-name-button" onClick={() => openProductDetails(product)} title={`Ver lotes de ${product.DESCRPROD}`}><strong>{product.CODPROD} - {product.DESCRPROD}</strong></button><small>Cód. {product.CODPROD} · {product.CODVOL}{product.MARCA ? ` · ${product.MARCA}` : ""}</small><span className="product-stock"><PackageCheck size={14} /><strong>{Number(product.DISPONIVEL).toLocaleString("pt-BR")}</strong> disponíveis</span></div>
-                      <div className="product-price"><strong>{money(finalPrice)}</strong>{finalPrice < Number(priced.VLRVENDA) - 0.00001 && <small className="product-table-price">Tabela: {money(Number(priced.VLRVENDA))}</small>}<small>por {product.CODVOL}{priced.promotionId ? ' · Promoção' : ''}</small></div>
+                      <div className="product-info"><button className="product-name-button" onClick={() => openProductDetails(product)} title={`Ver lotes de ${product.DESCRPROD}`}><strong>{product.CODPROD} - {product.DESCRPROD}</strong></button><small>Cód. {product.CODPROD} · {product.CODVOL}{product.MARCA ? ` · ${product.MARCA}` : ""}</small>{inStock ? <span className="product-stock"><PackageCheck size={14} /><strong>{Number(product.DISPONIVEL).toLocaleString("pt-BR")}</strong> disponíveis</span> : <span className="product-stock out-of-stock">Sem estoque</span>}</div>
+                      <div className="product-price">{hasPrice ? <><strong>{money(finalPrice)}</strong>{finalPrice < Number(priced.VLRVENDA) - 0.00001 && <small className="product-table-price">Tabela: {money(Number(priced.VLRVENDA))}</small>}<small>por {product.CODVOL}{priced.promotionId ? ' · Promoção' : ''}</small></> : <small>Sem preço na tabela</small>}</div>
                       {selected ? (
-                        <div className="product-order-controls"><div className="quantity"><button type="button" onClick={() => setQuantity(product, -1)} aria-label={`Diminuir quantidade de ${product.DESCRPROD}`}><Minus size={16} /></button><strong>{quantityOf(product)}</strong><button type="button" onClick={() => setQuantity(product, 1)} aria-label={`Aumentar quantidade de ${product.DESCRPROD}`}><Plus size={16} /></button></div><OrderAdjustmentField item={selected} onEdit={value => setAdjustment(product, value)} /></div>
-                      ) : <button className="add-button" onClick={() => setQuantity(product, 1)}><Plus size={17} /> Adicionar</button>}
+                        <div className="product-order-controls"><div className="quantity"><button type="button" onClick={() => setQuantity(product, -1)} aria-label={`Diminuir quantidade de ${product.DESCRPROD}`}><Minus size={16} /></button><strong>{quantityOf(product)}</strong><button type="button" disabled={!hasPrice} onClick={() => setQuantity(product, 1)} aria-label={`Aumentar quantidade de ${product.DESCRPROD}`}><Plus size={16} /></button></div><OrderAdjustmentField item={selected} onEdit={value => setAdjustment(product, value)} /></div>
+                      ) : <button className="add-button" disabled={!hasPrice} onClick={() => setQuantity(product, 1)}><Plus size={17} /> Adicionar</button>}
                     </article>
                     );
                   })}
               {hasMoreProducts && <div ref={productLoadMoreRef} className="product-load-more" aria-live="polite">{loadingMoreProducts && <><LoaderCircle className="spin" size={16} /> Carregando mais produtos...</>}</div>}
-              {(selectedGroups.length > 0 || brand || search.trim() || productHighlight) && !loadingProducts && !products.length && <div className="empty-state">Nenhum produto elegível encontrado.</div>}
+              {browseProducts && !loadingProducts && !products.length && <div className="empty-state">Nenhum produto elegível encontrado.</div>}
             </div>
           </section>
         )}
@@ -5161,15 +5198,15 @@ function NewOrderV2({
             <button className="modal-close" onClick={() => setProductDetails(null)} aria-label="Fechar detalhes"><X size={20} /></button>
             <div className="product-details-hero">
               <button className="product-details-image" onClick={() => { setProductImagePreview(productDetails); setProductDetails(null); }} aria-label={`Ampliar imagem de ${productDetails.DESCRPROD}`}><Sprout size={28} /><img src={productImageUrl(productDetails)} alt="" onError={(event) => event.currentTarget.remove()} /></button>
-              <header><span className="eyebrow">Detalhes do produto</span><h2>{productDetails.DESCRPROD}</h2><p>Cód. {productDetails.CODPROD} · {productDetails.CODVOL}{productLots[0]?.REFERENCIA ? ` · Ref. ${productLots[0].REFERENCIA}` : ""}</p><strong className="product-details-price">{money(adjustedUnitPrice(promotionalProduct(productDetails)))} <small>por {productDetails.CODVOL}{promotionalProduct(productDetails).promotionId ? ' · Promoção' : ''}</small></strong></header>
+              <header><span className="eyebrow">Detalhes do produto</span><h2>{productDetails.DESCRPROD}</h2><p>Cód. {productDetails.CODPROD} · {productDetails.CODVOL}{productLots[0]?.REFERENCIA ? ` · Ref. ${productLots[0].REFERENCIA}` : ""}</p><strong className="product-details-price">{Number(productDetails.VLRVENDA) > 0 ? <>{money(adjustedUnitPrice(promotionalProduct(productDetails)))} <small>por {productDetails.CODVOL}{promotionalProduct(productDetails).promotionId ? ' · Promoção' : ''}</small></> : "Sem preço na tabela"}</strong></header>
             </div>
             <div className="product-details-summary">
-              <div className="product-details-total"><PackageCheck size={20} /><span><small>Quantidade total disponível</small><strong>{Number(productDetails.DISPONIVEL).toLocaleString("pt-BR")} {productDetails.CODVOL}</strong></span></div>
+              <div className="product-details-total"><PackageCheck size={20} /><span><small>Quantidade total disponível</small>{Number(productDetails.DISPONIVEL) > 0 ? <strong>{Number(productDetails.DISPONIVEL).toLocaleString("pt-BR")} {productDetails.CODVOL}</strong> : <strong className="out-of-stock">Sem estoque</strong>}</span></div>
               <div className="product-details-order">
                 <span><small>Quantidade no pedido</small>{Number(productDetails.AGRUPMIN || 0) > 1 && <em>Múltiplos de {Number(productDetails.AGRUPMIN).toLocaleString("pt-BR")}</em>}</span>
                 {quantityOf(productDetails) ? (
-                  <div className="product-details-controls"><div className="quantity"><button onClick={() => setQuantity(productDetails, -1)} aria-label={`Diminuir ${productDetails.DESCRPROD}`}><Minus size={17} /></button><strong>{quantityOf(productDetails)}</strong><button onClick={() => setQuantity(productDetails, 1)} aria-label={`Aumentar ${productDetails.DESCRPROD}`}><Plus size={17} /></button></div><OrderAdjustmentField item={cartItemOf(productDetails)!} onEdit={value => setAdjustment(productDetails, value)} /></div>
-                ) : <button className="add-button" onClick={() => setQuantity(productDetails, 1)}><Plus size={17} /> Adicionar</button>}
+                  <div className="product-details-controls"><div className="quantity"><button onClick={() => setQuantity(productDetails, -1)} aria-label={`Diminuir ${productDetails.DESCRPROD}`}><Minus size={17} /></button><strong>{quantityOf(productDetails)}</strong><button disabled={!(Number(productDetails.VLRVENDA) > 0)} onClick={() => setQuantity(productDetails, 1)} aria-label={`Aumentar ${productDetails.DESCRPROD}`}><Plus size={17} /></button></div><OrderAdjustmentField item={cartItemOf(productDetails)!} onEdit={value => setAdjustment(productDetails, value)} /></div>
+                ) : <button className="add-button" disabled={!(Number(productDetails.VLRVENDA) > 0)} onClick={() => setQuantity(productDetails, 1)}><Plus size={17} /> Adicionar</button>}
               </div>
             </div>
             <div className="product-lot-heading"><strong>Lotes do produto</strong><small>{productLots.length} {productLots.length === 1 ? "lote" : "lotes"}</small></div>
