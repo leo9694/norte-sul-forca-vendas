@@ -66,6 +66,7 @@ import { activeSellers } from './goals-model';
 import { draftBackupContent, draftBackupIdentity, groupDraftBackups } from './draft-backup-model';
 import { canDownloadOrderBoleto, canDownloadOrderNfe, isOrderBilled, orderConferenceLabel } from './order-status';
 import { loadedOrderCatalog } from './order-catalog';
+import { APP_REFRESH_PARAM, checkForAppUpdate } from './app-refresh';
 import {
   getOfflineDrafts,
   getOfflineDraftHistory,
@@ -1410,7 +1411,7 @@ export function SalesApp() {
     replaceHistoryView("home");
   };
 
-  const makeLoad = async (showSuccess = true) => {
+  const makeLoad = async (showSuccess = true, refreshApp = false) => {
     if (loadInFlightRef.current) return null;
     if (!navigator.onLine) {
       setLoadError("Conecte-se à internet para concluir a primeira carga.");
@@ -1433,6 +1434,19 @@ export function SalesApp() {
       if (epoch !== sessionEpochRef.current) return null;
       localStorage.setItem(OFFLINE_SESSION_KEY, "true");
       applySnapshot(snapshot, ordersRequestAtStart === ordersRequestRef.current);
+      if (refreshApp) {
+        setLoadStage("Verificando atualização do aplicativo...");
+        const updatedUrl = await checkForAppUpdate().catch(() => null);
+        if (epoch !== sessionEpochRef.current) return null;
+        if (updatedUrl) {
+          if ((window.history.state as AppHistoryState | null)?.view === "more") {
+            window.location.replace(updatedUrl);
+          } else {
+            setToast("Carga concluída. Há uma atualização do app; recarregue quando terminar o que estiver fazendo.");
+          }
+          return snapshot;
+        }
+      }
       if (showSuccess) {
         setToast(`Carga concluída: ${snapshot.clients.length} clientes e ${snapshot.products.length} saldos de produtos.`);
       }
@@ -1464,6 +1478,7 @@ export function SalesApp() {
     setOfflineData(cached);
     setClients(cached.clients as Client[]);
     setOrders(filterOrdersByPeriod(cached.orders, currentMonthStart(), inputDate(new Date())));
+    return cached;
   };
 
   const installApplication = async () => {
@@ -1724,7 +1739,13 @@ export function SalesApp() {
     window.addEventListener("beforeinstallprompt", captureInstallPrompt);
     window.addEventListener("appinstalled", markInstalled);
     navigator.serviceWorker?.addEventListener("message", openCommunicationFromNotification);
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => null);
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => null);
+    const refreshedUrl = new URL(window.location.href);
+    const refreshAt = Number(refreshedUrl.searchParams.get(APP_REFRESH_PARAM));
+    if (refreshedUrl.searchParams.has(APP_REFRESH_PARAM)) {
+      refreshedUrl.searchParams.delete(APP_REFRESH_PARAM);
+      window.history.replaceState(window.history.state, "", refreshedUrl);
+    }
     navigator.storage?.persist?.().catch(() => false);
 
     const bootstrap = async () => {
@@ -1737,11 +1758,14 @@ export function SalesApp() {
         setUserId(Number(result.userId || 0));
         setSellerId(Number(result.sellerId || 0));
         setSellerName(result.sellerName || result.user || "");
-        await loadCachedData(Number(result.sellerId || 0));
+        const cached = await loadCachedData(Number(result.sellerId || 0));
         setAuthenticated(true);
         localStorage.setItem(OFFLINE_SESSION_KEY, "true");
         setCheckingSession(false);
-        void makeLoad(false);
+        const resumedFreshLoad = refreshAt > 0 && Math.abs(Date.now() - refreshAt) < 60_000
+          && cached?.seller.userId === Number(result.userId) && Date.now() - cached.syncedAt < 600_000;
+        if (resumedFreshLoad) setToast("Carga concluída. Aplicativo atualizado.");
+        else void makeLoad(false);
       } catch {
         const offlineEnabled = localStorage.getItem(OFFLINE_SESSION_KEY) === "true";
         const cached = offlineEnabled ? await getLatestOfflineSnapshot().catch(() => null) : null;
@@ -1977,7 +2001,7 @@ export function SalesApp() {
             iosDevice={iosDevice}
             secureContext={secureContext}
             onInstall={() => void installApplication()}
-            onLoad={() => void makeLoad()}
+            onLoad={() => void makeLoad(true, true)}
             onRestoreDraft={async (draft) => {
               const backupId = draftBackupIdentity(draft);
               const existing = draftsRef.current.find(item => draftBackupIdentity(item) === backupId && draftBackupContent(item) === draftBackupContent(draft));
@@ -3980,7 +4004,7 @@ function MoreScreen({
         <div className="load-card-copy">
           <span className="eyebrow">Dados deste aparelho</span>
           <h2>Fazer carga</h2>
-          <p>Atualiza clientes, pedidos, tabelas, preços e estoque com os dados atuais do Sankhya.</p>
+          <p>Atualiza os dados do Sankhya e verifica se há uma nova versão do app.</p>
           <small>Última carga: {lastLoad}</small>
         </div>
         <button className="primary load-button" onClick={onLoad} disabled={!online || syncing}>

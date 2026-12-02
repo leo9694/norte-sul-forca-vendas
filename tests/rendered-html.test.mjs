@@ -64,7 +64,7 @@ test("ships installable PWA files with the current cache policy", async () => {
 
   assert.match(manifest, /"display"\s*:\s*"standalone"/);
   assert.match(manifest, /Norte Sul/);
-  assert.match(serviceWorker, /norte-sul-vendas-v7/);
+  assert.match(serviceWorker, /norte-sul-vendas-v8/);
   assert.match(manifest, /brand-app-icon-192\.png/);
   assert.match(manifest, /brand-app-icon-512\.png/);
   assert.match(manifest, /brand-app-icon-maskable-512\.png/);

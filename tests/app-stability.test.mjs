@@ -125,6 +125,45 @@ test('only one complete load runs at a time and its late result cannot reopen a 
   assert.deepEqual(events,[]);
 });
 
+test('manual load only reloads after saving and only when still on the load screen',async()=>{
+  for(const scenario of ['new','same','check fails','left screen']){
+    const events=[],history={state:{view:'more'}};
+    const load=local('makeLoad',{
+      loadInFlightRef:{current:false},loadAbortRef:{current:null},sessionEpochRef:{current:0},ordersRequestRef:{current:0},navigator:{onLine:true},
+      api:async()=>({clients:[],products:[]}),saveOfflineSnapshot:async()=>events.push('saved'),applySnapshot:()=>events.push('applied'),
+      localStorage:{setItem(){}},OFFLINE_SESSION_KEY:'fixture',setSyncing:()=>{},setLoadError:()=>{},setLoadStage:()=>{},setToast:()=>events.push('notice'),returnToLogin:()=>{},ApiError:class extends Error {},
+      checkForAppUpdate:async()=>{
+        events.push('checked');
+        if(scenario==='check fails')throw Error('update check unavailable');
+        if(scenario==='left screen')history.state.view='new';
+        return scenario==='same'?null:'http://app/?_fv_update=1';
+      },
+      window:{history,location:{replace:()=>events.push('reloaded')}},
+    });
+    assert.ok(await load(true,true));
+    assert.deepEqual(events,['saved','applied','checked',scenario==='new'?'reloaded':'notice']);
+  }
+});
+
+test('app refresh bypasses cache and ignores the same frontend version',async()=>{
+  const source=await readFile(new URL('../app/app-refresh.ts',import.meta.url),'utf8');
+  const code=compile(source).replace(/^export /gm,'');
+  const doc=assets=>({querySelectorAll:()=>assets.map(asset=>({getAttribute:key=>key==='src'?asset:null}))});
+  const origin='https://app.example',requests=[];
+  let serverAssets=['/assets/app-old.js','/assets/app-old.css'];
+  const check=new Function('window','navigator','document','DOMParser','fetch',code+';return checkForAppUpdate;')(
+    {location:{origin,href:origin+'/?view=load'}},{},doc(serverAssets),
+    class { parseFromString(){return doc(serverAssets);} },
+    async(url,params)=>{requests.push([url.href,params.cache]);return new Response('<html></html>',{headers:{'content-type':'text/html'}});}
+  );
+  assert.equal(await check(),null);
+  serverAssets=['/assets/app-new.js','/assets/app-old.css'];
+  const reloadUrl=new URL(await check());
+  assert.ok(reloadUrl.searchParams.has('_fv_update'));
+  assert.equal(reloadUrl.searchParams.get('view'),'load');
+  assert.deepEqual(requests,[[origin+'/','no-store'],[origin+'/','no-store']]);
+});
+
 test('promotion lookup indexes product metadata once and preserves group quantity discounts',()=>{
   let visits=0;
   const products=Array.from({length:10000},(_,index)=>({get CODPROD(){visits++;return index+1;},GRUPODESCPROD:'GOLDEN'}));

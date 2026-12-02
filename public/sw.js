@@ -1,4 +1,4 @@
-const CACHE = "norte-sul-vendas-v7";
+const CACHE = "norte-sul-vendas-v8";
 const SHELL = [
   "/manifest.webmanifest",
   "/brand-logo.png",
@@ -14,7 +14,7 @@ self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);
     await cache.addAll(SHELL);
-    const rootResponse = await fetch("/");
+    const rootResponse = await fetch("/", { cache: "no-store" });
     if (rootResponse.ok) {
       const html = await rootResponse.clone().text();
       const assets = [...html.matchAll(/["'](\/assets\/[^"'?]+\.(?:css|js))["']/g)]
@@ -29,7 +29,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))),
+      Promise.all(keys.filter((key) => key.startsWith("norte-sul-vendas-") && key !== CACHE).map((key) => caches.delete(key))),
     ),
   );
   self.clients.claim();
@@ -37,9 +37,10 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET" || new URL(event.request.url).pathname.startsWith("/api/")) return;
+  if (event.request.cache === "no-store" && event.request.mode !== "navigate") return;
   event.respondWith((async () => {
     try {
-      const response = await fetch(event.request);
+      const response = await fetch(event.request, event.request.mode === "navigate" ? { cache: "no-cache" } : undefined);
       if (response.ok) {
         const cache = await caches.open(CACHE);
         await cache.put(event.request, response.clone());
