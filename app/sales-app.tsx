@@ -68,6 +68,7 @@ import { activeSellers } from './goals-model';
 import { draftBackupContent, draftBackupIdentity, groupDraftBackups } from './draft-backup-model';
 import { canDownloadOrderBoleto, canDownloadOrderNfe, isOrderBilled, orderConferenceLabel } from './order-status';
 import { loadedOrderCatalog } from './order-catalog';
+import { CatalogScreen } from './catalog-screen';
 import { loadedOrderOptions } from './order-header-options';
 import { APP_REFRESH_PARAM, checkForAppUpdate } from './app-refresh';
 import { fetchOrderPdf, openPdfTab, PDF_POPUP_ERROR } from './pdf-preview';
@@ -133,7 +134,7 @@ type ProductGroup = {
 };
 type ProductBrand = { MARCA: string };
 type OrderPhase = "header" | "products" | "review";
-type AppScreen = "home" | "general-sales" | "orders" | "new" | "clients" | "goals" | "communication" | "more";
+type AppScreen = "home" | "general-sales" | "orders" | "new" | "clients" | "goals" | "catalog" | "communication" | "more";
 type AppHistoryView = AppScreen | "client-picker" | "logout";
 type AppHistoryState = {
   norteSulVendas: true;
@@ -1974,6 +1975,7 @@ export function SalesApp() {
         onOrders={showOrders}
         onClients={showClients}
         onGoals={() => navigateTo('goals')}
+        onCatalog={() => navigateTo('catalog')}
         onCommunication={openCommunication}
         unreadMessages={unreadMessages}
         onMore={() => navigateTo("more")}
@@ -2044,6 +2046,9 @@ export function SalesApp() {
           />
         ) : screen === "goals" ? (
           <GoalsScreen key={userId} online={online} onNotice={message=>setToast(message)} />
+        ) : screen === "catalog" ? (
+          offlineData?.seller.userId === userId && offlineData.seller.sellerId === sellerId &&
+            <CatalogScreen key={userId} snapshot={offlineData} online={online} mobileBrand={<BrandMark compact />} />
         ) : screen === "communication" ? (
           <CommunicationScreen currentUserId={userId} currentUserName={user} online={online} />
         ) : screen === "more" ? (
@@ -2120,6 +2125,7 @@ export function SalesApp() {
           onOrders={showOrders}
           onClients={showClients}
           onGoals={() => navigateTo('goals')}
+          onCatalog={() => navigateTo('catalog')}
           unreadMessages={unreadMessages}
           onMore={() => navigateTo("more")}
         />
@@ -2284,6 +2290,7 @@ function DesktopSidebar({
   onOrders,
   onClients,
   onGoals,
+  onCatalog,
   onCommunication,
   unreadMessages,
   onMore,
@@ -2297,6 +2304,7 @@ function DesktopSidebar({
   onOrders: () => void;
   onClients: () => void;
   onGoals: () => void;
+  onCatalog: () => void;
   onCommunication: () => void;
   unreadMessages: number;
   onMore: () => void;
@@ -2317,6 +2325,7 @@ function DesktopSidebar({
         </button>
         <button className={active === "clients" ? "active" : ""} onClick={onClients}><UsersRound size={20} /> Clientes</button>
         <button className={active === 'goals' ? 'active' : ''} onClick={onGoals}><Target size={20} /> Metas</button>
+        <button className={active === 'catalog' ? 'active' : ''} aria-current={active === 'catalog' ? 'page' : undefined} onClick={onCatalog}><Box size={20} /> Catálogo</button>
         <button className={active === "communication" ? "active" : ""} onClick={onCommunication}>
           <MessageCircle size={20} /> Comunicação
           {unreadMessages > 0 && <span className="nav-unread-badge">{unreadMessages}</span>}
@@ -5645,6 +5654,7 @@ function MobileNav({
   onOrders,
   onClients,
   onGoals,
+  onCatalog,
   unreadMessages,
   onMore,
 }: {
@@ -5655,6 +5665,7 @@ function MobileNav({
   onOrders: () => void;
   onClients: () => void;
   onGoals: () => void;
+  onCatalog: () => void;
   unreadMessages: number;
   onMore: () => void;
 }) {
@@ -5669,6 +5680,7 @@ function MobileNav({
       <button className={active === "orders" ? "active" : ""} onClick={onOrders}><ShoppingBag /><span>Pedidos</span></button>
       <button className={active === "clients" ? "active" : ""} onClick={onClients}><UsersRound /><span>Clientes</span></button>
       <button className={active === 'goals' ? 'active' : ''} onClick={onGoals}><Target /><span>Metas</span></button>
+      <button className={active === 'catalog' ? 'active' : ''} aria-current={active === 'catalog' ? 'page' : undefined} onClick={onCatalog}><Box /><span>Catálogo</span></button>
       <button className={active === "more" || active === "communication" ? "active" : ""} onClick={onMore} aria-label={unreadMessages > 0 ? `Mais, ${unreadMessages} mensagens não lidas` : undefined}>
         <span className="mobile-nav-icon"><Menu />{unreadMessages > 0 && <strong className="nav-unread-badge" aria-hidden="true">{unreadMessages > 99 ? "99+" : unreadMessages}</strong>}</span>
         <span>Mais</span>

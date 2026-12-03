@@ -389,7 +389,7 @@ export async function createApplicationSession(username: string, password: strin
   }
 }
 
-export async function requireSession(request: Request) {
+export async function requireAppSession(request: Request) {
   const session = await decodeSession(readSessionCookie(request));
   if (
     !session ||
@@ -399,6 +399,11 @@ export async function requireSession(request: Request) {
   ) {
     throw new Error("AUTH_REQUIRED");
   }
+  return session;
+}
+
+export async function requireSession(request: Request) {
+  const session = await requireAppSession(request);
   const technicalSession = await getTechnicalSession();
   return { ...session, jsessionid: technicalSession.jsessionid };
 }

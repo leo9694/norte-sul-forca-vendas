@@ -2,8 +2,24 @@ import { priceInheritanceCtes } from './price-inheritance';
 
 // Preço-base de venda, sem estoque, lote nem desconto promocional. Compartilhado
 // pela carga, duplicação e validação do envio para evitar bases divergentes.
-export function orderPricesSql(tablesSql: string, products?: number[]) {
-  return `WITH ${priceInheritanceCtes()}, TABELAS AS (${tablesSql}),
+export function orderPricesSql(tablesSql: string, products?: number[], catalog?: { company: number; table: number }) {
+  const selection = catalog ? `SELECT I.CODEMP,I.CODTAB,I.CODPROD,I.NUTAB,I.VLRVENDA,
+         P.DESCRPROD,P.REFERENCIA,P.CODVOL,P.CODGRUPOPROD,NVL(TRIM(P.MARCA),'SEM MARCA') MARCA,
+         NVL(S.DISPONIVEL,0) DISPONIVEL, I.CODLOCAL, I.CONTROLE
+    FROM ITENS I JOIN TGFPRO P ON P.CODPROD = I.CODPROD
+    LEFT JOIN (
+      SELECT CODPROD,SUM(DISPONIVEL) DISPONIVEL
+        FROM (
+          SELECT E.CODPROD,SUM(E.ESTOQUE-E.RESERVADO) DISPONIVEL
+            FROM TGFEST E
+           WHERE E.CODEMP=${catalog.company} AND E.CODLOCAL=1010101 AND E.ATIVO='S'
+           GROUP BY E.CODPROD,E.CONTROLE
+          HAVING SUM(E.ESTOQUE-E.RESERVADO)>0
+        ) GROUP BY CODPROD
+    ) S ON S.CODPROD=I.CODPROD
+   WHERE I.RN=1 AND I.VLRVENDA>0 ORDER BY P.DESCRPROD,I.CODPROD` :
+    'SELECT CODEMP, CODTAB, CODPROD, AGRUPMIN, CODLOCAL, CONTROLE, NUTAB, VLRVENDA FROM ITENS WHERE RN=1 AND VLRVENDA>0 ORDER BY CODEMP,CODTAB,CODPROD';
+  return `WITH ${priceInheritanceCtes(catalog?.table)}, TABELAS AS (${tablesSql}),
     PRECOS AS (
       SELECT TB.CODEMP, TB.CODTAB, X.CODPROD, NVL(X.CODLOCAL,0) CODLOCAL,
              X.VLRVENDA * (1 + H.PERCENTUAL / 100) VLRVENDA,
@@ -23,6 +39,5 @@ export function orderPricesSql(tablesSql: string, products?: number[]) {
                  CASE WHEN PR.CODLOCAL=1010101 THEN 1 ELSE 0 END DESC) RN
         FROM TGFPRO P JOIN PRECOS PR ON PR.CODPROD=P.CODPROD
        WHERE P.ATIVO='S' AND P.AD_MOBILIDADE='S'
-    ) SELECT CODEMP, CODTAB, CODPROD, AGRUPMIN, CODLOCAL, CONTROLE, NUTAB, VLRVENDA
-        FROM ITENS WHERE RN=1 AND VLRVENDA>0 ORDER BY CODEMP,CODTAB,CODPROD`;
+    ) ${selection}`;
 }
