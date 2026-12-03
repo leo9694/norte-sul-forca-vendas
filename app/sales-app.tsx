@@ -68,6 +68,7 @@ import { activeSellers } from './goals-model';
 import { draftBackupContent, draftBackupIdentity, groupDraftBackups } from './draft-backup-model';
 import { canDownloadOrderBoleto, canDownloadOrderNfe, isOrderBilled, orderConferenceLabel } from './order-status';
 import { loadedOrderCatalog } from './order-catalog';
+import { loadedOrderOptions } from './order-header-options';
 import { APP_REFRESH_PARAM, checkForAppUpdate } from './app-refresh';
 import { fetchOrderPdf, openPdfTab, PDF_POPUP_ERROR } from './pdf-preview';
 import {
@@ -4357,6 +4358,7 @@ function NewOrderV2({
   const [optionsError, setOptionsError] = useState("");
   const [optionsAttempt, setOptionsAttempt] = useState(0);
   const delegatedOrder = actingSellerId !== ownSellerId;
+  const ownOrderSnapshot = !delegatedOrder && offlineData?.seller.userId === currentUserId && offlineData.seller.sellerId === actingSellerId ? offlineData : null;
   const delegatedOptionsUnavailable = delegatedOrder && (!online || loading || !!optionsError);
   const canLoadOrderPromotions = !delegatedOrder || (online && !loading && !optionsError);
   useEffect(() => {
@@ -4364,9 +4366,12 @@ function NewOrderV2({
     prepared.current = null;
     setPromotions(null);
     setPromotionsError('');
+    if (ownOrderSnapshot?.promotions?.seller === actingSellerId) {
+      setPromotions(ownOrderSnapshot.promotions);
+      return;
+    }
     if (!online) {
-      if (offlineData?.promotions?.seller === actingSellerId) setPromotions(offlineData.promotions);
-      else setPromotionsError('Faça uma nova carga para obter os descontos promocionais antes de continuar.');
+      setPromotionsError('Faça uma nova carga para obter os descontos promocionais antes de continuar.');
       return;
     }
     const controller = new AbortController();
@@ -4374,7 +4379,7 @@ function NewOrderV2({
       .then(data => { if (!controller.signal.aborted) setPromotions(data); })
       .catch(() => { if (!controller.signal.aborted) setPromotionsError('Não foi possível atualizar as promoções. Reabra o pedido para tentar novamente.'); });
     return () => controller.abort();
-  }, [online, actingSellerId, offlineData, canLoadOrderPromotions]);
+  }, [online, actingSellerId, ownOrderSnapshot, canLoadOrderPromotions]);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [productSearchError, setProductSearchError] = useState("");
   const [productSearchAttempt, setProductSearchAttempt] = useState(0);
@@ -4497,43 +4502,17 @@ function NewOrderV2({
   }, []);
 
   const applyOfflineOptions = () => {
-    if (actingSellerId !== ownSellerId) return false;
-    const cachedPartner = offlineData?.clients.find((item) => Number(item.CODPARC) === Number(partner.CODPARC));
-    if (!offlineData || !cachedPartner) return false;
-    const companyRows = (offlineData.partnerCompanies ?? [])
-      .filter((item) => Number(item.CODPARC) === Number(partner.CODPARC));
-    const cachedCompanies = (companyRows.length ? companyRows : [cachedPartner]).map((item) => ({
-      CODEMP: Number(item.CODEMP || 0),
-      NOMEFANTASIA: String(item.NOMEFANTASIA || `Empresa ${item.CODEMP}`),
-      GRUPOICMS: item.GRUPOICMS == null ? null : Number(item.GRUPOICMS),
-      CODTAB: item.CODTAB == null ? null : Number(item.CODTAB),
-    })).filter((item) => item.CODEMP > 0);
-    const cachedCompany = cachedCompanies.some((item) => item.CODEMP === companyCode)
-      ? companyCode
-      : Number(cachedCompanies[0]?.CODEMP || 0);
-    const companyData = cachedCompanies.find((item) => item.CODEMP === cachedCompany);
-    const partnerTable = Number(companyData?.CODTAB || 0);
-    const cachedTables = offlineData.tables.filter((table) =>
-      Number(table.CODTAB) === partnerTable
-      && (table.CODEMP == null ? cachedCompany === 1 : Number(table.CODEMP) === cachedCompany),
-    ) as PriceTable[];
-    setCompanies(cachedCompanies);
-    if (cachedCompany && companyCode !== cachedCompany) setCompanyCode(cachedCompany);
-    const cachedNegotiations = offlineData.negotiations as Negotiation[];
-    setTables(cachedTables);
-    setNegotiations(cachedNegotiations);
-    setOperations((offlineData.operations ?? []) as OrderOperation[]);
-    if (!cachedTables.length) {
-      setError("A carga salva neste aparelho não contém a tabela desta empresa. Conecte-se e faça uma nova carga.");
-    }
-    if (!cachedTables.some((table) => Number(table.CODTAB) === priceCode)) {
-      setPriceCode(Number(cachedTables[0]?.CODTAB || 0));
-    }
-    if (!negotiation) {
-      const preferred = cachedNegotiations.find(
-        (item) => Number(item.CODTIPVENDA) === (operation === 6 ? 53 : 23),
-      );
-      setNegotiation(Number(preferred?.CODTIPVENDA ?? cachedNegotiations[0]?.CODTIPVENDA ?? 0));
+    const options = loadedOrderOptions(ownOrderSnapshot, currentUserId, actingSellerId, Number(partner.CODPARC), companyCode, operation);
+    if (!options) return false;
+    setCompanies(options.companies);
+    if (companyCode !== options.company) setCompanyCode(options.company);
+    setTables(options.tables);
+    setNegotiations(options.negotiations);
+    setOperations(options.operations);
+    if (!options.tables.some(table => table.CODTAB === priceCode)) setPriceCode(options.tables[0].CODTAB);
+    if (!options.negotiations.some(row => row.CODTIPVENDA === negotiation) || operation === 6) {
+      const preferred = options.negotiations.find(row => row.CODTIPVENDA === (operation === 6 ? 53 : 23));
+      setNegotiation((preferred ?? options.negotiations[0]).CODTIPVENDA);
     }
     return true;
   };
@@ -4542,9 +4521,9 @@ function NewOrderV2({
     Number(item.CODLOCAL) === 1010101
     && (item.CODEMP == null ? companyCode === 1 : Number(item.CODEMP) === companyCode);
 
-  const loadedCatalog = useMemo(() => phase === "products" && !delegatedOrder && offlineData?.seller.sellerId === actingSellerId
-    ? loadedOrderCatalog(offlineData, companyCode, priceCode) : null,
-  [phase, offlineData, delegatedOrder, actingSellerId, companyCode, priceCode]);
+  const loadedCatalog = useMemo(() => phase === "products"
+    ? loadedOrderCatalog(ownOrderSnapshot, companyCode, priceCode) : null,
+  [phase, ownOrderSnapshot, companyCode, priceCode]);
   const catalogRows: ApiRow[] | null = useMemo(() => showOutOfStock ? loadedCatalog
     : loadedCatalog?.filter(item => item.DISPONIVEL > 0 && item.VLRVENDA > 0) ?? null,
   [loadedCatalog, showOutOfStock]);
@@ -4677,18 +4656,23 @@ function NewOrderV2({
       if (data.priceCode!==priceCode) setPriceCode(data.priceCode);
       setPricesReady(true);
     };
-    if (!online) {
+    if (ownOrderSnapshot?.basePrices) {
       try {
-        if (offlineData?.seller.sellerId!==actingSellerId || !offlineData.basePrices) throw new Error('Faça uma nova carga para obter os preços-base da tabela.');
-        update({ company: companyCode, priceCode, priceName:'', rows: offlineData.basePrices });
-      } catch (err) { setPricesError(err instanceof Error ? err.message : 'Não foi possível atualizar os preços.'); }
+        update({ company: companyCode, priceCode, priceName:'', rows: ownOrderSnapshot.basePrices });
+        return;
+      } catch (err) {
+        if (!online) { setPricesError(err instanceof Error ? err.message : 'Não foi possível carregar os preços salvos.'); return; }
+      }
+    }
+    if (!online) {
+      setPricesError('Faça uma nova carga para obter os preços-base da tabela.');
     } else {
       api<OrderPriceResult>('/api/sankhya/order-prices', { method:'POST', cache:'no-store', headers:{'Content-Type':'application/json'},
         body:JSON.stringify({ partner:partner.CODPARC, company:companyCode, seller:actingSellerId, products:cartProductCodes.split(',').map(Number) }) })
         .then(update).catch(err => { if (active) setPricesError(err.message); });
     }
     return () => { active = false; };
-  }, [cartProductCodes, currentPricingKey, offlineData, companyCode, priceCode, actingSellerId, partner.CODPARC, online]);
+  }, [cartProductCodes, currentPricingKey, ownOrderSnapshot, companyCode, priceCode, actingSellerId, partner.CODPARC, online]);
 
   const currentDraft = (): OrderDraft => ({
     id: draftId,
@@ -4712,8 +4696,12 @@ function NewOrderV2({
     const controller = new AbortController();
     setLoading(true);
     setOptionsError("");
+    if (applyOfflineOptions()) {
+      setLoading(false);
+      return;
+    }
     if (!online) {
-      if (!delegatedOrder && !applyOfflineOptions()) setOptionsError("Faça uma carga online antes de criar pedidos offline.");
+      if (!delegatedOrder) setOptionsError("A carga salva não contém as condições completas deste pedido. Conecte-se ou atualize a carga.");
       setLoading(false);
       return;
     }
@@ -4739,11 +4727,11 @@ function NewOrderV2({
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
-        if (!applyOfflineOptions()) setOptionsError(err.message);
+        setOptionsError(err.message);
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [partner.CODPARC, companyCode, operation, actingSellerId, delegatedOrder, online, offlineData, optionsAttempt]);
+  }, [partner.CODPARC, companyCode, operation, actingSellerId, delegatedOrder, online, ownOrderSnapshot, optionsAttempt]);
 
   useEffect(() => {
     if (phase !== "products" || (!showGroupFilter && !showBrandFilter) || !priceCode || delegatedOptionsUnavailable) return;
@@ -4921,8 +4909,8 @@ function NewOrderV2({
     setProductDetails(product);
     setProductLots([]);
     setProductLotsError("");
-    if (!online) {
-      const lots = (offlineData?.products ?? [])
+    if (ownOrderSnapshot || !online) {
+      const lots = (ownOrderSnapshot?.products ?? [])
         .filter((item) =>
           offlineProductMatchesCompany(item)
           && Number(item.CODPROD) === Number(product.CODPROD)
@@ -4934,9 +4922,11 @@ function NewOrderV2({
           RESERVADO: Number(item.RESERVADO || 0),
           DISPONIVEL: Number(item.DISPONIVEL || 0),
         })) as ProductLot[];
-      setProductLots(lots);
-      if (!lots.length) setProductLotsError("Detalhes dos lotes indisponíveis na carga offline.");
-      return;
+      if (lots.length || !online) {
+        setProductLots(lots);
+        if (!lots.length) setProductLotsError("Detalhes dos lotes indisponíveis na carga offline.");
+        return;
+      }
     }
     setLoadingProductLots(true);
     const params = new URLSearchParams({
@@ -5097,7 +5087,9 @@ function NewOrderV2({
       if (!result.orderId) throw new Error("Envio sem confirmação do número do pedido. Rascunho preservado; confira no Sankhya antes de reenviar.");
       onSent(result.orderId, draftId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha no envio.");
+      const message = err instanceof Error ? err.message : "Falha no envio.";
+      const changed = message.match(/^[AO] (?:preço|tabela|promoção) do produto \d+ mudou\./i);
+      setError(ownOrderSnapshot && changed ? `${changed[0]} Atualize a carga e reabra o rascunho antes de enviar.` : message);
       const current = window.history.state as AppHistoryState | null;
       if (current?.dialog === "send") window.history.back();
       else setShowConfirm(false);
