@@ -8,8 +8,8 @@ import ts from 'typescript';
 import * as status from '../app/order-status.ts';
 
 const source=await readFile(new URL('../app/sales-app.tsx',import.meta.url),'utf8');
-const menuSource=await readFile(new URL('../app/order-actions-dialog.tsx',import.meta.url),'utf8');
-const code=ts.transpileModule(menuSource.replace(/^import[^\n]+\n/gm,'').replace('export function','function')+'\n'+source.slice(source.indexOf('function OrdersScreen('),source.indexOf('function ClientsScreen(')),{
+const menuSource=await readFile(new URL('../app/order-actions-menu.tsx',import.meta.url),'utf8');
+const code=ts.transpileModule(menuSource.replace(/^import[^\n]+\n/gm,'').replaceAll('export function','function')+'\n'+source.slice(source.indexOf('function OrdersScreen('),source.indexOf('function ClientsScreen(')),{
   compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.React}
 }).outputText;
 const props={
@@ -41,29 +41,36 @@ test('orders keep draft and sent actions separate and only expose available invo
   assert.match(renderOrders({online:false}),/disabled="" aria-label="Abrir DANFE"/);
 });
 
-test('both three-dot menus use the same dialog and expose every action',()=>{
+test('both three-dot menus open an anchored popover with every action',()=>{
   const draft=renderOrders({},'Todos',false,'draft-1');
-  assert.match(draft,/<dialog class="order-actions-dialog"[\s\S]*Opções do rascunho[\s\S]*Fechar opções[\s\S]*Relatório do pedido[\s\S]*Código de barras[\s\S]*Enviar[\s\S]*Duplicar pedido[\s\S]*Excluir rascunho<\/button><\/div><\/dialog>/);
+  assert.match(draft,/<div popover="manual" class="order-actions-list"[\s\S]*Opções do rascunho[\s\S]*Relatório do pedido[\s\S]*Código de barras[\s\S]*Enviar[\s\S]*Duplicar pedido[\s\S]*Excluir rascunho<\/button><\/div>/);
   const sent=renderOrders({},'Todos',false,'pedido-102');
-  assert.match(sent,/<dialog class="order-actions-dialog"[\s\S]*Opções do pedido 102[\s\S]*Relatório do pedido[\s\S]*Código de barras[\s\S]*Duplicar pedido<\/button><\/div><\/dialog>/);
-  assert.doesNotMatch(sent, /Excluir rascunho/);
+  assert.match(sent,/<div popover="manual" class="order-actions-list"[\s\S]*Opções do pedido 102[\s\S]*Relatório do pedido[\s\S]*Código de barras[\s\S]*Duplicar pedido<\/button><\/div>/);
+  assert.doesNotMatch(sent, /Excluir rascunho|<dialog/);
 });
 
-test('actions dialog calls showModal and cleans up the browser top layer on unmount',()=>{
-  const events=[];
-  const dialog={open:false,showModal(){events.push('open');this.open=true;},close(){events.push('close');this.open=false;}};
-  let cleanup,closed=0;
-  const Dialog=new Function('React','useRef','useId','useLayoutEffect','X',code+';return OrderActionsDialog;')(
-    React,()=>({current:dialog}),()=> 'test-title',effect=>{cleanup=effect();},X);
-  const element=Dialog({title:'Opções',children:null,onClose:()=>closed++});
-  assert.deepEqual(events,['open']);
-  assert.equal(element.type,'dialog');
-  let stopped=false;
-  element.props.onCancel({preventDefault(){},stopPropagation(){stopped=true;}});
-  assert.equal(closed,1);
-  assert.equal(stopped,true);
-  cleanup();
-  assert.deepEqual(events,['open','close']);
+test('billed orders keep value, status and documents separate without repeating a completed conference',()=>{
+  const order={...props.orders[0],ORIGEM_CONFERENCIA:'APP'};
+  const html=renderOrders({ orders:[{...order,STATUS_CONFERENCIA:'C'}] });
+  assert.match(html,/orders-entry-total[^>]*>[\s\S]*?order-status-group[\s\S]*?Faturado<\/span><\/div><div class="order-document-links"/);
+  assert.doesNotMatch(html,/Conferido/);
+  assert.match(renderOrders({ orders:[{...order,STATUS_CONFERENCIA:'CD'}] }),/Conferido com divergência/);
+});
+
+test('menu opens down when it fits, opens up near navigation, and stays scrollable on short screens',()=>{
+  const position=new Function(code+';return positionOrderActions;')();
+  const viewport={top:0,left:0,right:360,bottom:610};
+  const low=position({top:550,bottom:590,right:350,left:310},viewport,244,230);
+  assert.equal(low.top,314);
+  assert.equal(low.left,106);
+  const high=position({top:25,bottom:65,right:35,left:0},viewport,244,230);
+  assert.equal(high.top,71);
+  assert.equal(high.left,8);
+  const short=position({top:110,bottom:150,right:200,left:160},{top:10,bottom:235,left:30,right:260},244,280);
+  assert.equal(short.width,214);
+  assert.equal(short.left,38);
+  assert.equal(short.top,18);
+  assert.equal(short.maxHeight,86);
 });
 
 test('sales and bonuses in the order summary use fiscal totals, not the listed orders',()=>{

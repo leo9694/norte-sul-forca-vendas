@@ -79,16 +79,18 @@ test("ships installable PWA files with the current cache policy", async () => {
   assert.match(serviceWorker, /showNotification/);
 });
 
-test("keeps order actions above the navigation with an independently scrollable dialog", async () => {
+test("keeps anchored order actions above other elements and independently scrollable", async () => {
   const [css, source] = await Promise.all([
     readFile(path.join(projectRoot, "app", "globals.css"), "utf8"),
-    readFile(path.join(projectRoot, "app", "order-actions-dialog.tsx"), "utf8"),
+    readFile(path.join(projectRoot, "app", "order-actions-menu.tsx"), "utf8"),
   ]);
-  assert.match(css, /\.order-actions-dialog \{[^}]*max-height: calc\(100dvh - 24px\)/);
   assert.match(css, /\.order-actions-list \{[^}]*overflow-y: auto/);
-  assert.match(css, /\.order-actions-dialog \{ inset: auto 0 0;[^}]*max-height: calc\(100dvh - 12px\)/);
-  assert.match(css, /padding-bottom: max\(12px, env\(safe-area-inset-bottom\)\)/);
-  assert.match(source, /dialog\.showModal\(\)/);
+  assert.match(css, /\.order-actions-list:popover-open \{[^}]*flex-direction: column/);
+  assert.doesNotMatch(css, /\.client-detail-orders article > div\s*\{/);
+  assert.match(source, /showPopover/);
+  assert.match(source, /getBoundingClientRect/);
+  assert.match(source, /visualViewport/);
+  assert.doesNotMatch(source, /<dialog|showModal/);
 });
 
 test("keeps a seller-scoped offline load and manual refresh screen", async () => {
@@ -335,6 +337,15 @@ test("restricts and renders the consolidated company sales monitor", async () =>
   assert.match(styleSource, /\.mobile-nav\.management/);
 });
 
+test("moves mobile communication into More while keeping the unread indicator", async () => {
+  const source = await readFile(path.join(projectRoot, "app", "sales-app.tsx"), "utf8");
+  const nav = source.slice(source.indexOf("function MobileNav("));
+  assert.doesNotMatch(nav, /onCommunication|<span>Comunicação<\/span>/);
+  assert.match(nav, /onClick=\{onMore\}[\s\S]*nav-unread-badge[\s\S]*<span>Mais<\/span>/);
+  assert.match(source, /<MoreScreen\b[^>]*onCommunication=\{openCommunication\}[^>]*unreadMessages=\{unreadMessages\}/);
+  assert.match(source, /className="more-communication-item" onClick=\{onCommunication\}[\s\S]*?<span>Comunicação<\/span>[\s\S]*?nav-unread-badge/);
+});
+
 test("provides authenticated shared communication between Sankhya users", async () => {
   const [appSource, styleSource, usersSource, conversationsSource, messagesSource, pushSource, chatStore] = await Promise.all([
     readFile(path.join(projectRoot, "app", "sales-app.tsx"), "utf8"),
@@ -366,7 +377,7 @@ test("provides authenticated shared communication between Sankhya users", async 
   assert.match(chatStore, /mutationQueue/);
   assert.match(styleSource, /\.chat-shell\s*\{[\s\S]*?min-height:\s*0/);
   assert.doesNotMatch(styleSource, /\.chat-shell\s*\{[\s\S]*?min-height:\s*520px/);
-  assert.match(styleSource, /height:\s*calc\(100dvh - 68px - env\(safe-area-inset-bottom,\s*0px\)\)/);
+  assert.match(styleSource, /\.communication-page\s*\{\s*height:\s*calc\(100dvh - var\(--mobile-nav-height\)\)/);
   assert.match(styleSource, /\.communication-page\s*\{[\s\S]*?min-height:\s*0/);
   assert.match(styleSource, /\.message-bubble p\s*\{[^}]*font-size:\s*14px/);
   assert.match(styleSource, /\.message-bubble p\s*\{[^}]*font-size:\s*15px/);
@@ -420,10 +431,10 @@ test("keeps the new sales-order flow modal, filter-first and draft-aware", async
   assert.match(source, /onDraftSent/);
   assert.match(source, /className="send-draft"/);
   assert.match(source, /sellerNameForDraft/);
-  assert.match(source, /Vendedor: \{sellerNameForDraft\(draft\)\}/);
+  assert.match(source, /Vendedor: \$\{sellerNameForDraft\(draft\)\}/);
   assert.match(source, /sellerName: actingSellerName/);
   assert.doesNotMatch(source, /draftSellerId === selectedSellerId/);
-  assert.match(source, /<OrderActionsDialog/);
+  assert.match(source, /<OrderActionsMenu/);
   assert.match(source, /buildOrderReportPdf/);
   assert.match(source, /D A D O S   D O   C L I E N T E/);
   assert.match(source, /Pedido com Código de barras/);

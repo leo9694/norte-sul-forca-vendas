@@ -35,7 +35,7 @@ export async function renderClientPanel(kind,overrides={}, menu=null){
   let hook=0;
   const bindings={React,useState:initial=>React.useState(++hook===10&&details?menu:initial),useRef:React.useRef,useId:React.useId,useEffect:React.useEffect,
     Building2,ClipboardList,Copy,FileText,LoaderCircle,MapPin,MoreVertical,Phone,UserRound,X,ArrowLeft,Check,Plus,Search,Trash2,...detailsModel,...registrationModel,...orderStatus,
-    OrderActionsDialog:({title,children})=>React.createElement('section',{'aria-label':title},children),
+    OrderActionsMenu:({title,children})=>React.createElement('section',{'aria-label':title},children),
     localStorage:{getItem:()=>null},RegistrationFeedbackPanel:()=>null};
   const js=compile(raw.replace(/^import[^\n]+\n/gm,'').replace('export function','function'));
   const Panel=new Function(...Object.keys(bindings),js+';return '+name+';')(...Object.values(bindings));

@@ -5,7 +5,7 @@ import { Building2, ClipboardList, Copy, FileText, LoaderCircle, MapPin, MoreVer
 import { clientDetailDate, clientOrderHistory, filterClientOrderDates, type ClientDetailRow, type ClientDetails } from './client-details-model';
 import { readClientDetails, saveClientDetails } from './client-details-store';
 import { canDownloadOrderNfe, isOrderBilled, orderConferenceLabel } from './order-status';
-import { OrderActionsDialog } from './order-actions-dialog';
+import { OrderActionsMenu } from './order-actions-menu';
 import { fetchOrderPdf, openPdfTab, PDF_POPUP_ERROR } from './pdf-preview';
 
 const tabs = [
@@ -151,14 +151,14 @@ export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, se
                 <div><strong>Pedido {order.NUNOTA}</strong><small>{Number(order.CODTIPOPER) === 6 ? 'Bonificação' : 'Pedido de venda'}</small></div>
                 <span className={`client-order-status ${billed ? 'billed' : ''}`}>{billed ? 'Faturado' : orderConferenceLabel(order)}</span>
                 <strong className="client-order-value">{currency(Number(order.VLRNOTA || 0))}</strong>
-                <button type="button" className="draft-menu-trigger" aria-label={`Mais opções do pedido ${order.NUNOTA}`} aria-haspopup="dialog" aria-expanded={actionOrder === Number(order.NUNOTA)} disabled={orderActionBusy} onClick={() => setActionOrder(Number(order.NUNOTA))}><MoreVertical size={19} /></button>
+                <button type="button" className="draft-menu-trigger" aria-label={`Mais opções do pedido ${order.NUNOTA}`} aria-expanded={actionOrder === Number(order.NUNOTA)} disabled={orderActionBusy} onClick={() => setActionOrder(current => current === Number(order.NUNOTA) ? null : Number(order.NUNOTA))}><MoreVertical size={19} /></button>
               </div>
               <dl className="client-detail-grid"><Info label="Negociação" value={clientDetailDate(order.DTNEG)} /><Info label="Faturamento" value={billed ? clientDetailDate(order.DTFAT) : 'Não faturado'} /></dl>
-              {actionOrder === Number(order.NUNOTA) && <OrderActionsDialog title={`Opções do pedido ${order.NUNOTA}`} onClose={() => setActionOrder(null)}>
+              {actionOrder === Number(order.NUNOTA) && <OrderActionsMenu title={`Opções do pedido ${order.NUNOTA}`} onClose={() => setActionOrder(null)}>
                 <button type="button" disabled={!online || !canDownloadOrderNfe(order)} onClick={() => void openInvoice(Number(order.NUNOTA))}><FileText size={16} /> Abrir NF-e</button>
                 <button type="button" disabled={!online || !onDuplicateOrder} onClick={() => void duplicate(Number(order.NUNOTA))}><Copy size={16} /> Duplicar pedido</button>
                 {!online && <small>Conecte-se para usar estas opções.</small>}
-              </OrderActionsDialog>}
+              </OrderActionsMenu>}
             </article>;
           })}</div> : !loading && <p className="client-detail-empty">{dateFrom || dateTo ? 'Nenhum pedido no período selecionado.' : details ? 'Nenhum pedido encontrado.' : 'Nenhum pedido salvo neste aparelho.'}</p>}
         </>}

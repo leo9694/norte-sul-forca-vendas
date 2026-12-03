@@ -60,7 +60,7 @@ import { ClientRegistrationForm } from "./client-registration-form";
 import { RegistrationFeedbackPanel } from "./registration-feedback-panel";
 import { ClientDetailsPanel } from "./client-details-panel";
 import { DuplicateOrderPanel } from "./duplicate-order-panel";
-import { OrderActionsDialog } from './order-actions-dialog';
+import { OrderActionsMenu } from './order-actions-menu';
 import { duplicatePricingKey } from "./order-duplication";
 import { GoalsScreen } from './goals-screen';
 import { activeSellers } from './goals-model';
@@ -2036,6 +2036,8 @@ export function SalesApp() {
             installed={installed}
             iosDevice={iosDevice}
             secureContext={secureContext}
+            onCommunication={openCommunication}
+            unreadMessages={unreadMessages}
             onInstall={() => void installApplication()}
             onLoad={() => void makeLoad(true, true)}
             onRestoreDraft={async (draft) => {
@@ -2095,7 +2097,6 @@ export function SalesApp() {
           onOrders={showOrders}
           onClients={showClients}
           onGoals={() => navigateTo('goals')}
-          onCommunication={openCommunication}
           unreadMessages={unreadMessages}
           onMore={() => navigateTo("more")}
         />
@@ -3386,13 +3387,13 @@ function OrdersScreen({
         <div className="order-list">
           {filteredDrafts.map((draft) => (
             <article className="order-card orders-entry orders-entry-draft" key={draft.id}>
-              <div className="order-client orders-entry-client"><strong title={`${draft.partner.CODPARC} - ${draft.partner.NOMEPARC}`}>{draft.partner.CODPARC} - {draft.partner.NOMEPARC}</strong><div className="orders-entry-meta"><span>Vendedor: {sellerNameForDraft(draft)}</span><time title="Última alteração">{new Date(draft.updatedAt).toLocaleDateString("pt-BR")}</time></div></div>
+              <div className="order-client orders-entry-client"><strong title={`${draft.partner.CODPARC} - ${draft.partner.NOMEPARC}`}>{draft.partner.CODPARC} - {draft.partner.NOMEPARC}</strong><div className="orders-entry-meta"><span title={`Vendedor: ${sellerNameForDraft(draft)}`}>{sellerNameForDraft(draft)}</span><time title="Última alteração">{new Date(draft.updatedAt).toLocaleDateString("pt-BR")}</time></div></div>
               <strong className="orders-entry-total">{money(cartTotal(draft.cart))}</strong>
               <div className="orders-entry-action"><button className="secondary orders-resume" onClick={() => onResume({ ...draft, sellerName: sellerNameForDraft(draft) })}>Continuar <ChevronRight size={15} /></button></div>
               <div className="draft-actions">
-                <button type="button" className="draft-menu-trigger" aria-label="Mais opções do rascunho" aria-haspopup="dialog" aria-expanded={draftMenuId === draft.id} onClick={() => setDraftMenuId(draft.id)}><MoreVertical size={20} /></button>
+                <button type="button" className="draft-menu-trigger" aria-label="Mais opções do rascunho" aria-expanded={draftMenuId === draft.id} onClick={() => setDraftMenuId(current => current === draft.id ? null : draft.id)}><MoreVertical size={20} /></button>
                 {draftMenuId === draft.id && (
-                  <OrderActionsDialog title="Opções do rascunho" onClose={() => setDraftMenuId(null)}>
+                  <OrderActionsMenu title="Opções do rascunho" onClose={() => setDraftMenuId(null)}>
                     <button type="button" className="draft-report" disabled={reportingDraftKey !== null} onClick={() => {
                       setDraftMenuId(null);
                       void reportDraft(draft);
@@ -3411,7 +3412,7 @@ function OrdersScreen({
                       setDraftPendingDeletion(draft);
                       setDraftMenuId(null);
                     }}>Excluir rascunho</button>
-                  </OrderActionsDialog>
+                  </OrderActionsMenu>
                 )}
               </div>
             </article>
@@ -3421,36 +3422,36 @@ function OrdersScreen({
       {filter !== "Rascunhos" && (loading || filtered.length > 0) && <section className="orders-section" aria-label="Pedidos enviados">
         <div className="orders-list-heading"><h2>{filter === "Todos" ? "Enviados" : filter}</h2>{!loading && <span>{filtered.length}</span>}</div>
         <div className="order-list">
-          {loading ? <div className="empty-state" role="status"><LoaderCircle className="spin" /> Carregando pedidos…</div> : filtered.map((order) => (
-            <article className="order-card orders-entry" key={String(order.NUNOTA)}>
+          {loading ? <div className="empty-state" role="status"><LoaderCircle className="spin" /> Carregando pedidos…</div> : filtered.map((order) => {
+            const billed = isOrderBilled(order);
+            const conference = orderConferenceLabel(order);
+            return <article className="order-card orders-entry orders-entry-sent" key={String(order.NUNOTA)}>
               <div className="order-client orders-entry-client">
                 <strong title={`${order.CODPARC} - ${order.NOMEPARC}`}>{String(order.CODPARC)} - {String(order.NOMEPARC)}</strong>
                 <div className="orders-entry-meta"><span className="order-code">PED-{String(order.NUNOTA)}</span><span>{Number(order.CODTIPOPER) === 6 ? "Bonificação" : "Pedido de venda"}</span></div>
-                <div className="orders-entry-meta orders-entry-dates"><span>Negociação: {sankhyaDate(order.DTNEG)}</span>{isOrderBilled(order) && <span>Faturamento: {sankhyaDate(order.DTFAT)}</span>}</div>
+                <div className="orders-entry-meta orders-entry-dates"><span>Negociação: {sankhyaDate(order.DTNEG)}</span>{billed && order.DTFAT && <span>Faturamento: {sankhyaDate(order.DTFAT)}</span>}</div>
               </div>
               <strong className="orders-entry-total">{money(Number(order.VLRNOTA || 0))}</strong>
-              <div className="orders-entry-action">
-                <div className="order-status-group"><span className={`status ${isOrderBilled(order) ? "sent" : "waiting"}`}>
-                  {isOrderBilled(order) ? <><CheckCircle2 size={15} /> Faturado</> : orderConferenceLabel(order)}
-                </span>{isOrderBilled(order) && order.STATUS_CONFERENCIA && <small>Conferência: {orderConferenceLabel(order)}</small>}</div>
-                {(canDownloadOrderNfe(order) || canDownloadOrderBoleto(order)) && (
-                    <div className="order-document-links">
-                      {canDownloadOrderNfe(order) && <button disabled={!online || openingOrderDocument !== null} aria-label="Abrir DANFE" onClick={() => void openOrderPdf(order, "danfe")}>{openingOrderDocument === `${order.NUNOTA}:danfe` ? <LoaderCircle className="spin" size={15} /> : <FileText size={15} />} DANFE</button>}
-                      {canDownloadOrderBoleto(order) && <button disabled={!online || openingOrderDocument !== null} aria-label="Abrir boleto" onClick={() => void openOrderPdf(order, "boleto")}>{openingOrderDocument === `${order.NUNOTA}:boleto` ? <LoaderCircle className="spin" size={15} /> : <Barcode size={15} />} Boleto</button>}
-                    </div>
-                )}
+              <div className="order-status-group"><span className={`status ${billed ? "sent" : "waiting"}`}>
+                {billed ? <><CheckCircle2 size={14} aria-hidden="true" /> Faturado</> : conference}
+              </span>{billed && order.STATUS_CONFERENCIA && conference !== "Conferido" && <small title="Conferência">{conference}</small>}</div>
+              {(canDownloadOrderNfe(order) || canDownloadOrderBoleto(order)) && (
+                <div className="order-document-links">
+                  {canDownloadOrderNfe(order) && <button disabled={!online || openingOrderDocument !== null} aria-label="Abrir DANFE" onClick={() => void openOrderPdf(order, "danfe")}>{openingOrderDocument === `${order.NUNOTA}:danfe` ? <LoaderCircle className="spin" size={15} /> : <FileText size={15} />} DANFE</button>}
+                  {canDownloadOrderBoleto(order) && <button disabled={!online || openingOrderDocument !== null} aria-label="Abrir boleto" onClick={() => void openOrderPdf(order, "boleto")}>{openingOrderDocument === `${order.NUNOTA}:boleto` ? <LoaderCircle className="spin" size={15} /> : <Barcode size={15} />} Boleto</button>}
+                </div>
+              )}
+              <div className="draft-actions sent-order-actions">
+                <button type="button" className="draft-menu-trigger" aria-label={`Mais opções do pedido ${order.NUNOTA}`} aria-expanded={draftMenuId === `pedido-${order.NUNOTA}`} onClick={() => setDraftMenuId(current => current === `pedido-${order.NUNOTA}` ? null : `pedido-${order.NUNOTA}`)}><MoreVertical size={20} /></button>
+                {draftMenuId === `pedido-${order.NUNOTA}` && <OrderActionsMenu title={`Opções do pedido ${order.NUNOTA}`} onClose={() => setDraftMenuId(null)}>
+                  <button type="button" className="draft-report" disabled={!online || reportingDraftKey !== null} onClick={() => void reportSentOrder(order)}><FileText size={14} /> Relatório do pedido</button>
+                  <button type="button" className="draft-report" disabled={!online || reportingDraftKey !== null} onClick={() => void reportSentOrder(order, true)}><Barcode size={14} /> Pedido com Código de barras</button>
+                  <button type="button" className="draft-report" disabled={!online || loadingDuplicate} onClick={() => void duplicateSentOrder(order)}><Copy size={14} /> Duplicar pedido</button>
+                  {!online && <small>Conecte-se para consultar os itens do pedido.</small>}
+                </OrderActionsMenu>}
               </div>
-                    <div className="draft-actions sent-order-actions">
-                      <button type="button" className="draft-menu-trigger" aria-label={`Mais opções do pedido ${order.NUNOTA}`} aria-haspopup="dialog" aria-expanded={draftMenuId === `pedido-${order.NUNOTA}`} onClick={() => setDraftMenuId(`pedido-${order.NUNOTA}`)}><MoreVertical size={20} /></button>
-                      {draftMenuId === `pedido-${order.NUNOTA}` && <OrderActionsDialog title={`Opções do pedido ${order.NUNOTA}`} onClose={() => setDraftMenuId(null)}>
-                        <button type="button" className="draft-report" disabled={!online || reportingDraftKey !== null} onClick={() => void reportSentOrder(order)}><FileText size={14} /> Relatório do pedido</button>
-                        <button type="button" className="draft-report" disabled={!online || reportingDraftKey !== null} onClick={() => void reportSentOrder(order, true)}><Barcode size={14} /> Pedido com Código de barras</button>
-                        <button type="button" className="draft-report" disabled={!online || loadingDuplicate} onClick={() => void duplicateSentOrder(order)}><Copy size={14} /> Duplicar pedido</button>
-                        {!online && <small>Conecte-se para consultar os itens do pedido.</small>}
-                      </OrderActionsDialog>}
-                    </div>
-            </article>
-          ))}
+            </article>;
+          })}
         </div>
       </section>}
       {(!loading || filter === "Rascunhos") && !filtered.length && !filteredDrafts.length && <div className="empty-state orders-empty">{filter === "Rascunhos" ? "Nenhum rascunho encontrado." : "Nenhum pedido encontrado."}</div>}
@@ -3943,6 +3944,8 @@ function MoreScreen({
   installed,
   iosDevice,
   secureContext,
+  onCommunication,
+  unreadMessages,
   onInstall,
   onLoad,
   onRestoreDraft,
@@ -3959,6 +3962,8 @@ function MoreScreen({
   installed: boolean;
   iosDevice: boolean;
   secureContext: boolean;
+  onCommunication: () => void;
+  unreadMessages: number;
   onInstall: () => void;
   onLoad: () => void;
   onRestoreDraft: (draft: OrderDraft) => void | Promise<void>;
@@ -4013,7 +4018,7 @@ function MoreScreen({
     <div className="page more-page">
       <header className="mobile-header">
         <BrandMark compact />
-        <div className="page-title"><h1>Mais</h1><p>Dados e sincronização</p></div>
+        <div className="page-title"><h1>Mais</h1></div>
         <span className={`connection-dot ${online ? "online" : "offline"}`} title={online ? "Online" : "Offline"} />
       </header>
       <header className="desktop-header">
@@ -4036,6 +4041,13 @@ function MoreScreen({
           {online ? "Online" : "Offline"}
         </span>
       </section>
+
+      <button type="button" className="more-communication-item" onClick={onCommunication}>
+        <span className="more-communication-icon"><MessageCircle size={21} aria-hidden="true" /></span>
+        <span>Comunicação</span>
+        {unreadMessages > 0 && <span className="nav-unread-badge" aria-label={`${unreadMessages} mensagens não lidas`}>{unreadMessages}</span>}
+        <ChevronRight size={18} aria-hidden="true" />
+      </button>
 
       <section className="load-card">
         <div className="load-card-icon"><Database size={25} /></div>
@@ -5607,7 +5619,6 @@ function MobileNav({
   onOrders,
   onClients,
   onGoals,
-  onCommunication,
   unreadMessages,
   onMore,
 }: {
@@ -5618,7 +5629,6 @@ function MobileNav({
   onOrders: () => void;
   onClients: () => void;
   onGoals: () => void;
-  onCommunication: () => void;
   unreadMessages: number;
   onMore: () => void;
 }) {
@@ -5633,11 +5643,10 @@ function MobileNav({
       <button className={active === "orders" ? "active" : ""} onClick={onOrders}><ShoppingBag /><span>Pedidos</span></button>
       <button className={active === "clients" ? "active" : ""} onClick={onClients}><UsersRound /><span>Clientes</span></button>
       <button className={active === 'goals' ? 'active' : ''} onClick={onGoals}><Target /><span>Metas</span></button>
-      <button className={active === "communication" ? "active" : ""} onClick={onCommunication}>
-        <span className="mobile-nav-icon"><MessageCircle />{unreadMessages > 0 && <strong className="nav-unread-badge">{unreadMessages}</strong>}</span>
-        <span>Comunicação</span>
+      <button className={active === "more" || active === "communication" ? "active" : ""} onClick={onMore} aria-label={unreadMessages > 0 ? `Mais, ${unreadMessages} mensagens não lidas` : undefined}>
+        <span className="mobile-nav-icon"><Menu />{unreadMessages > 0 && <strong className="nav-unread-badge" aria-hidden="true">{unreadMessages > 99 ? "99+" : unreadMessages}</strong>}</span>
+        <span>Mais</span>
       </button>
-      <button className={active === "more" ? "active" : ""} onClick={onMore}><Menu /><span>Mais</span></button>
     </nav>
   );
 }
