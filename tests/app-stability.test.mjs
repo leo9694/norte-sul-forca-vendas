@@ -160,9 +160,42 @@ test('every active load takes over the app shell even when there is a previous l
   assert.match(updating,/Atualizando seu aplicativo[\s\S]*Salvando os dados/);
   assert.doesNotMatch(updating,/<div>App<\/div>/);
   assert.match(render(true,'',null),/Preparando seu aplicativo/);
+  assert.match(render(false,'',null),/Faça a primeira carga[\s\S]*>Fazer carga<\/button>/);
+  assert.doesNotMatch(render(false,'',null),/<progress/);
   assert.match(render(false,'Erro na consulta',null),/Erro na consulta[\s\S]*Tentar novamente/);
   assert.equal(render(false,'Erro na consulta'),'<div>App</div>');
   assert.equal(render(false),'<div>App</div>');
+});
+
+test('refresh restores the saved data without triggering a new load, online or offline',async()=>{
+  const appEffect=app.body.statements.find(n=>ts.isExpressionStatement(n)&&n.getText(ast).includes('const bootstrap = async'));
+  const callback=appEffect.expression.arguments[0];
+  class ApiError extends Error { constructor(status){super();this.status=status;} }
+  for(const scenario of ['online','offline','network error','expired','no cache']){
+    const events=[];
+    const bootstrap=local('bootstrap',{
+      navigator:{onLine:scenario!=='offline'},
+      OFFLINE_SESSION_KEY:'fixture',localStorage:{getItem:()=> 'true',setItem(){}},
+      getLatestOfflineSnapshot:async()=>({seller:{userId:3}}),applySnapshot:()=>events.push('restored offline'),
+      api:async url=>{
+        events.push(url);
+        if(scenario==='expired')throw new ApiError(401);
+        if(scenario==='network error')throw Error('network');
+        return {rows:['live orders'],sellerId:8,userId:3};
+      },
+      ApiError,returnToLogin:()=>events.push('login'),setCheckingSession:value=>events.push(['checking',value]),
+      setOrders:rows=>events.push(rows),setUser(){},setUserId(){},setSellerId(){},setSellerName(){},setAuthenticated(){},
+      loadCachedData:async(seller,user)=>{assert.deepEqual([seller,user],[8,3]);events.push('read cache');return scenario==='no cache'?undefined:{seller:{userId:3}};},
+      refreshAt:0,setToast(){},makeLoad(){assert.fail('Refreshing must not trigger full load');},
+    },callback);
+    await bootstrap();
+    if(scenario==='offline')assert.deepEqual(events,['restored offline',['checking',false]]);
+    else if(scenario==='expired')assert.deepEqual(events,['/api/sankhya/data?kind=orders','login',['checking',false]]);
+    else if(scenario==='network error')assert.deepEqual(events,['/api/sankhya/data?kind=orders','restored offline',['checking',false]]);
+    else assert.deepEqual(events,['/api/sankhya/data?kind=orders','read cache',['live orders'],['checking',false]]);
+  }
+  assert.match(source,/loadCachedData\(loginData\.sellerId, loginData\.userId\)\.then\(\(\) => makeLoad\(\)\)/);
+  assert.match(source,/onLoad=\{\(\) => void makeLoad\(true, true\)\}/);
 });
 
 test('load remains active until the offline snapshot has finished saving',async()=>{

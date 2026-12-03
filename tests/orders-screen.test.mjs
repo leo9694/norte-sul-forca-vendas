@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {Barcode,CalendarDays,CheckCircle2,ChevronRight,CircleDollarSign,Copy,FileText,LoaderCircle,MoreVertical,Plus,Search,Send} from 'lucide-react';
+import {Barcode,CalendarDays,CheckCircle2,ChevronRight,CircleDollarSign,Copy,FileText,LoaderCircle,MoreVertical,Plus,Search,Send,X} from 'lucide-react';
 import ts from 'typescript';
 import * as status from '../app/order-status.ts';
 
 const source=await readFile(new URL('../app/sales-app.tsx',import.meta.url),'utf8');
-const code=ts.transpileModule(source.slice(source.indexOf('function OrdersScreen('),source.indexOf('function ClientsScreen(')),{
+const menuSource=await readFile(new URL('../app/order-actions-dialog.tsx',import.meta.url),'utf8');
+const code=ts.transpileModule(menuSource.replace(/^import[^\n]+\n/gm,'').replace('export function','function')+'\n'+source.slice(source.indexOf('function OrdersScreen('),source.indexOf('function ClientsScreen(')),{
   compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.React}
 }).outputText;
 const props={
@@ -20,10 +21,10 @@ const props={
   online:true,currentSellerId:1,currentSellerName:'Representante 01',loading:false,canAnalyzeSellers:false,sellers:[],selectedSellerId:1,appliedFrom:'2026-11-01',appliedTo:'2026-11-26',
 };
 const money=value=>value.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-export function renderOrders(overrides={},filter='Todos',withPeriod=false){
+export function renderOrders(overrides={},filter='Todos',withPeriod=false,menu=null){
   let hook=0;
-  const bindings={Barcode,CalendarDays,CheckCircle2,ChevronRight,CircleDollarSign,Copy,FileText,LoaderCircle,MoreVertical,Plus,Search,Send,...status,React,useRef:React.useRef,useEffect:React.useEffect,
-    useState:initial=>React.useState(++hook===2?filter:hook===3?withPeriod:initial),
+  const bindings={Barcode,CalendarDays,CheckCircle2,ChevronRight,CircleDollarSign,Copy,FileText,LoaderCircle,MoreVertical,Plus,Search,Send,X,...status,React,useRef:React.useRef,useId:React.useId,useLayoutEffect:React.useLayoutEffect,
+    useState:initial=>React.useState(++hook===2?filter:hook===3?withPeriod:hook===6?menu:initial),
     BrandMark:()=>null,currentMonthStart:()=> '2026-11-01',inputDate:()=> '2026-11-26',
     sankhyaDate:value=>value||'—',cartTotal:()=>120,money};
   const Component=new Function(...Object.keys(bindings),code+';return OrdersScreen;')(...Object.values(bindings));
@@ -38,6 +39,31 @@ test('orders keep draft and sent actions separate and only expose available invo
   assert.doesNotMatch(html.slice(html.indexOf('PED-102')),/Faturamento:|Abrir DANFE|Abrir boleto/);
   assert.doesNotMatch(html,/Ver todos|Rascunho automático/);
   assert.match(renderOrders({online:false}),/disabled="" aria-label="Abrir DANFE"/);
+});
+
+test('both three-dot menus use the same dialog and expose every action',()=>{
+  const draft=renderOrders({},'Todos',false,'draft-1');
+  assert.match(draft,/<dialog class="order-actions-dialog"[\s\S]*Opções do rascunho[\s\S]*Fechar opções[\s\S]*Relatório do pedido[\s\S]*Código de barras[\s\S]*Enviar[\s\S]*Duplicar pedido[\s\S]*Excluir rascunho<\/button><\/div><\/dialog>/);
+  const sent=renderOrders({},'Todos',false,'pedido-102');
+  assert.match(sent,/<dialog class="order-actions-dialog"[\s\S]*Opções do pedido 102[\s\S]*Relatório do pedido[\s\S]*Código de barras[\s\S]*Duplicar pedido<\/button><\/div><\/dialog>/);
+  assert.doesNotMatch(sent, /Excluir rascunho/);
+});
+
+test('actions dialog calls showModal and cleans up the browser top layer on unmount',()=>{
+  const events=[];
+  const dialog={open:false,showModal(){events.push('open');this.open=true;},close(){events.push('close');this.open=false;}};
+  let cleanup,closed=0;
+  const Dialog=new Function('React','useRef','useId','useLayoutEffect','X',code+';return OrderActionsDialog;')(
+    React,()=>({current:dialog}),()=> 'test-title',effect=>{cleanup=effect();},X);
+  const element=Dialog({title:'Opções',children:null,onClose:()=>closed++});
+  assert.deepEqual(events,['open']);
+  assert.equal(element.type,'dialog');
+  let stopped=false;
+  element.props.onCancel({preventDefault(){},stopPropagation(){stopped=true;}});
+  assert.equal(closed,1);
+  assert.equal(stopped,true);
+  cleanup();
+  assert.deepEqual(events,['open','close']);
 });
 
 test('sales and bonuses in the order summary use fiscal totals, not the listed orders',()=>{

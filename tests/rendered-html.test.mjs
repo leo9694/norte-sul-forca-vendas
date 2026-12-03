@@ -79,15 +79,16 @@ test("ships installable PWA files with the current cache policy", async () => {
   assert.match(serviceWorker, /showNotification/);
 });
 
-test("raises an open order menu above the triggers of adjacent cards", async () => {
+test("keeps order actions above the navigation with an independently scrollable dialog", async () => {
   const [css, source] = await Promise.all([
     readFile(path.join(projectRoot, "app", "globals.css"), "utf8"),
-    readFile(path.join(projectRoot, "app", "sales-app.tsx"), "utf8"),
+    readFile(path.join(projectRoot, "app", "order-actions-dialog.tsx"), "utf8"),
   ]);
-  assert.match(css, /\.draft-actions\s*\{[^}]*z-index:\s*2/);
-  assert.match(css, /\.draft-actions\.menu-open\s*\{[^}]*z-index:\s*3/);
-  assert.match(source, /draft-actions\$\{draftMenuId === draft\.id \? " menu-open"/);
-  assert.match(source, /draft-actions sent-order-actions\$\{draftMenuId === `pedido-\$\{order\.NUNOTA\}` \? " menu-open"/);
+  assert.match(css, /\.order-actions-dialog \{[^}]*max-height: calc\(100dvh - 24px\)/);
+  assert.match(css, /\.order-actions-list \{[^}]*overflow-y: auto/);
+  assert.match(css, /\.order-actions-dialog \{ inset: auto 0 0;[^}]*max-height: calc\(100dvh - 12px\)/);
+  assert.match(css, /padding-bottom: max\(12px, env\(safe-area-inset-bottom\)\)/);
+  assert.match(source, /dialog\.showModal\(\)/);
 });
 
 test("keeps a seller-scoped offline load and manual refresh screen", async () => {
@@ -276,7 +277,7 @@ test("defaults the orders list to the current month with quick period filters", 
   assert.match(ordersScreen, /canDownloadOrderBoleto\(order\) && <button[^>]+aria-label="Abrir boleto"/);
   assert.doesNotMatch(ordersScreen, /Ver todos|Período ativo|Rascunho automático · Vendedor/);
   assert.match(ordersScreen, /const tab = openPdfTab\(\)/);
-  assert.match(ordersScreen, /tab\.show\(new Blob\(\[bytes\], \{ type: "application\/pdf" \}\)\)/);
+  assert.match(ordersScreen, /tab\.show\(await fetchOrderPdf/);
   assert.match(ordersScreen, /isOrderBilled\(order\)/);
   assert.match(ordersScreen, /Number\(order\.CODTIPOPER\) === 6 \? "Bonificação" : "Pedido de venda"/);
   assert.match(ordersScreen, /order\.NUNOTA[\s\S]*?order\.NUMNOTA[\s\S]*?order\.CODPARC[\s\S]*?order\.NOMEPARC/);
@@ -422,7 +423,7 @@ test("keeps the new sales-order flow modal, filter-first and draft-aware", async
   assert.match(source, /Vendedor: \{sellerNameForDraft\(draft\)\}/);
   assert.match(source, /sellerName: actingSellerName/);
   assert.doesNotMatch(source, /draftSellerId === selectedSellerId/);
-  assert.match(source, /event\.target\.closest\("\.draft-actions"\)/);
+  assert.match(source, /<OrderActionsDialog/);
   assert.match(source, /buildOrderReportPdf/);
   assert.match(source, /D A D O S   D O   C L I E N T E/);
   assert.match(source, /Pedido com Código de barras/);

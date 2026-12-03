@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { Building2, ClipboardList, LoaderCircle, MapPin, Phone, Plus, UserRound, X } from 'lucide-react';
-import { clientDetailDate, clientOrderHistory, type ClientDetailRow, type ClientDetails } from './client-details-model';
+import { Building2, ClipboardList, Copy, FileText, LoaderCircle, MapPin, MoreVertical, Phone, Plus, UserRound, X } from 'lucide-react';
+import { clientDetailDate, clientOrderHistory, filterClientOrderDates, type ClientDetailRow, type ClientDetails } from './client-details-model';
 import { readClientDetails, saveClientDetails } from './client-details-store';
-import { isOrderBilled, orderConferenceLabel } from './order-status';
+import { canDownloadOrderNfe, isOrderBilled, orderConferenceLabel } from './order-status';
+import { OrderActionsDialog } from './order-actions-dialog';
+import { fetchOrderPdf, openPdfTab, PDF_POPUP_ERROR } from './pdf-preview';
 
 const tabs = [
   { label:'Perfil', Icon:UserRound }, { label:'Contatos', Icon:Phone },
@@ -16,9 +18,10 @@ function Info({ label, value }: { label: string; value: string | number | null |
   return <div className="client-detail-field"><dt>{label}</dt><dd title={missing?'Não informado':undefined}>{missing?'—':String(value)}</dd></div>;
 }
 
-export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, sellerId, online, onClose, onCreateOrder }: {
+export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, sellerId, online, onClose, onCreateOrder, onDuplicateOrder }: {
   client: ClientDetailRow; orders: ClientDetailRow[]; userId: number; sessionSellerId: number; sellerId: number; online: boolean; onClose: () => void;
   onCreateOrder?: () => void;
+  onDuplicateOrder?: (orderId: number, signal: AbortSignal) => Promise<void>;
 }) {
   const [tab, setTab] = useState(0);
   const [details, setDetails] = useState<ClientDetails | null>(null);
@@ -26,6 +29,14 @@ export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, se
   const [error, setError] = useState('');
   const [cacheError, setCacheError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [dateField, setDateField] = useState<'DTNEG' | 'DTFAT'>('DTNEG');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [actionOrder, setActionOrder] = useState<number | null>(null);
+  const [orderActionError, setOrderActionError] = useState('');
+  const [orderActionBusy, setOrderActionBusy] = useState(false);
+  const duplicationRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => duplicationRequest.current?.abort(), []);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const id = useId();
   const partnerId = Number(client.CODPARC);
@@ -65,7 +76,28 @@ export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, se
   }, [userId, sessionSellerId, sellerId, partnerId, online, retry]);
 
   const profile = details?.client || client;
-  const history = clientOrderHistory(details?.orders || orders, partnerId);
+  const history = filterClientOrderDates(clientOrderHistory(details?.orders || orders, partnerId), dateField, dateFrom, dateTo);
+  const openInvoice = async (orderId: number) => {
+    setActionOrder(null);
+    setOrderActionError('');
+    const pdfTab = openPdfTab();
+    if (!pdfTab) { setOrderActionError(PDF_POPUP_ERROR); return; }
+    setOrderActionBusy(true);
+    try { pdfTab.show(await fetchOrderPdf(orderId, 'danfe')); }
+    catch (error) { pdfTab.close(); setOrderActionError(error instanceof Error ? error.message : 'Não foi possível abrir a NF-e.'); }
+    finally { setOrderActionBusy(false); }
+  };
+  const duplicate = async (orderId: number) => {
+    if (!onDuplicateOrder || duplicationRequest.current) return;
+    const controller = new AbortController();
+    duplicationRequest.current = controller;
+    setActionOrder(null);
+    setOrderActionError('');
+    setOrderActionBusy(true);
+    try { await onDuplicateOrder(orderId, controller.signal); }
+    catch (error) { if (!controller.signal.aborted) setOrderActionError(error instanceof Error ? error.message : 'Não foi possível consultar o pedido.'); }
+    finally { duplicationRequest.current = null; if (!controller.signal.aborted) setOrderActionBusy(false); }
+  };
   return <dialog ref={dialogRef} className="client-details-panel" aria-labelledby={`${id}-title`} onCancel={event => { event.preventDefault(); onClose(); }}>
     <header>
       <span className="client-avatar"><Building2 size={22} aria-hidden="true" /></span>
@@ -103,6 +135,14 @@ export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, se
           <Info label="Complemento" value={profile.COMPLEMENTO} /><Info label="Bairro" value={profile.BAIRRO} /><Info label="Cidade" value={profile.NOMECID} /><Info label="Estado" value={profile.UF} /><Info label="Município fiscal (IBGE)" value={profile.CODMUNFIS} />
         </dl></div>}
         {index === 3 && <>
+          <div className="client-order-filters" role="group" aria-label="Filtrar pedidos por data">
+            <label>Data de<select value={dateField} onChange={event => setDateField(event.target.value === 'DTFAT' ? 'DTFAT' : 'DTNEG')}><option value="DTNEG">Negociação</option><option value="DTFAT">Faturamento</option></select></label>
+            <label>De<input type="date" value={dateFrom} max={dateTo || undefined} onChange={event => setDateFrom(event.target.value)} /></label>
+            <label>Até<input type="date" value={dateTo} min={dateFrom || undefined} onChange={event => setDateTo(event.target.value)} /></label>
+            {(dateFrom || dateTo) && <button type="button" className="secondary" onClick={() => { setDateFrom(''); setDateTo(''); }}>Limpar datas</button>}
+          </div>
+          {orderActionBusy && <p className="client-detail-status" role="status"><LoaderCircle size={16} className="spin" /> Consultando pedido…</p>}
+          {orderActionError && <p className="global-error" role="alert">{orderActionError}</p>}
           {history.length > 0 && <div className="client-history-heading"><span>{history.length} {history.length === 1 ? 'pedido' : 'pedidos'}{!details ? ' · Última carga' : ''}</span></div>}
           {history.length ? <div className="client-detail-orders">{history.map(order => {
             const billed = isOrderBilled(order);
@@ -111,10 +151,16 @@ export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, se
                 <div><strong>Pedido {order.NUNOTA}</strong><small>{Number(order.CODTIPOPER) === 6 ? 'Bonificação' : 'Pedido de venda'}</small></div>
                 <span className={`client-order-status ${billed ? 'billed' : ''}`}>{billed ? 'Faturado' : orderConferenceLabel(order)}</span>
                 <strong className="client-order-value">{currency(Number(order.VLRNOTA || 0))}</strong>
+                <button type="button" className="draft-menu-trigger" aria-label={`Mais opções do pedido ${order.NUNOTA}`} aria-haspopup="dialog" aria-expanded={actionOrder === Number(order.NUNOTA)} disabled={orderActionBusy} onClick={() => setActionOrder(Number(order.NUNOTA))}><MoreVertical size={19} /></button>
               </div>
               <dl className="client-detail-grid"><Info label="Negociação" value={clientDetailDate(order.DTNEG)} /><Info label="Faturamento" value={billed ? clientDetailDate(order.DTFAT) : 'Não faturado'} /></dl>
+              {actionOrder === Number(order.NUNOTA) && <OrderActionsDialog title={`Opções do pedido ${order.NUNOTA}`} onClose={() => setActionOrder(null)}>
+                <button type="button" disabled={!online || !canDownloadOrderNfe(order)} onClick={() => void openInvoice(Number(order.NUNOTA))}><FileText size={16} /> Abrir NF-e</button>
+                <button type="button" disabled={!online || !onDuplicateOrder} onClick={() => void duplicate(Number(order.NUNOTA))}><Copy size={16} /> Duplicar pedido</button>
+                {!online && <small>Conecte-se para usar estas opções.</small>}
+              </OrderActionsDialog>}
             </article>;
-          })}</div> : !loading && <p className="client-detail-empty">{details ? 'Nenhum pedido encontrado.' : 'Nenhum pedido salvo neste aparelho.'}</p>}
+          })}</div> : !loading && <p className="client-detail-empty">{dateFrom || dateTo ? 'Nenhum pedido no período selecionado.' : details ? 'Nenhum pedido encontrado.' : 'Nenhum pedido salvo neste aparelho.'}</p>}
         </>}
       </section>)}
     </div>

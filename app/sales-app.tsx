@@ -42,7 +42,6 @@ import {
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
-  SlidersHorizontal,
   Sprout,
   Target,
   Trash2,
@@ -61,6 +60,7 @@ import { ClientRegistrationForm } from "./client-registration-form";
 import { RegistrationFeedbackPanel } from "./registration-feedback-panel";
 import { ClientDetailsPanel } from "./client-details-panel";
 import { DuplicateOrderPanel } from "./duplicate-order-panel";
+import { OrderActionsDialog } from './order-actions-dialog';
 import { duplicatePricingKey } from "./order-duplication";
 import { GoalsScreen } from './goals-screen';
 import { activeSellers } from './goals-model';
@@ -68,7 +68,7 @@ import { draftBackupContent, draftBackupIdentity, groupDraftBackups } from './dr
 import { canDownloadOrderBoleto, canDownloadOrderNfe, isOrderBilled, orderConferenceLabel } from './order-status';
 import { loadedOrderCatalog } from './order-catalog';
 import { APP_REFRESH_PARAM, checkForAppUpdate } from './app-refresh';
-import { openPdfTab, PDF_POPUP_ERROR } from './pdf-preview';
+import { fetchOrderPdf, openPdfTab, PDF_POPUP_ERROR } from './pdf-preview';
 import {
   getOfflineDrafts,
   getOfflineDraftHistory,
@@ -1112,6 +1112,15 @@ function decodeVapidPublicKey(value: string) {
   return Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
 }
 
+async function loadOrderForDuplication(orderId: number, userId: number, sessionSellerId: number, signal?: AbortSignal) {
+  const result = await api<{ draft: OrderDraft }>(`/api/sankhya/order-report?nunota=${orderId}&purpose=duplicate`, {
+    cache: "no-store", signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(45_000)]) : undefined,
+    headers: { "X-FV-User-Id": String(userId), "X-FV-Seller-Id": String(sessionSellerId) },
+  });
+  if (!result.draft?.cart?.length) throw new Error("Pedido sem itens para duplicar.");
+  return result.draft;
+}
+
 async function registerPushNotifications() {
   if (
     !window.isSecureContext
@@ -1449,10 +1458,10 @@ export function SalesApp() {
     }
   };
 
-  const loadCachedData = async (requestedSellerId: number) => {
+  const loadCachedData = async (requestedSellerId: number, requestedUserId: number) => {
     const epoch = sessionEpochRef.current;
     const cached = await getOfflineSnapshot(requestedSellerId).catch(() => null);
-    if (!cached || epoch !== sessionEpochRef.current) return;
+    if (!cached || cached.seller.userId !== requestedUserId || epoch !== sessionEpochRef.current) return;
     // Restaura somente os dados: a identidade é a da sessão recém-validada.
     setOfflineData(cached);
     setClients(cached.clients as Client[]);
@@ -1754,27 +1763,32 @@ export function SalesApp() {
     navigator.storage?.persist?.().catch(() => false);
 
     const bootstrap = async () => {
+      const restoreOffline = async () => {
+        if (localStorage.getItem(OFFLINE_SESSION_KEY) !== "true") return;
+        const cached = await getLatestOfflineSnapshot().catch(() => null);
+        if (cached) applySnapshot(cached);
+      };
       try {
+        if (!navigator.onLine) {
+          await restoreOffline();
+          return;
+        }
         const result = await api<{ rows: ApiRow[]; user?: string; userId?: number; sellerId?: number; sellerName?: string }>(
           "/api/sankhya/data?kind=orders",
         );
-        setOrders(result.rows);
         setUser(result.user || "");
         setUserId(Number(result.userId || 0));
         setSellerId(Number(result.sellerId || 0));
         setSellerName(result.sellerName || result.user || "");
-        const cached = await loadCachedData(Number(result.sellerId || 0));
+        const cached = await loadCachedData(Number(result.sellerId || 0), Number(result.userId || 0));
+        setOrders(result.rows);
         setAuthenticated(true);
         localStorage.setItem(OFFLINE_SESSION_KEY, "true");
-        setCheckingSession(false);
-        const resumedFreshLoad = refreshAt > 0 && Math.abs(Date.now() - refreshAt) < 60_000
-          && cached?.seller.userId === Number(result.userId) && Date.now() - cached.syncedAt < 600_000;
-        if (resumedFreshLoad) setToast("Carga concluída. Aplicativo atualizado.");
-        else void makeLoad(false);
-      } catch {
-        const offlineEnabled = localStorage.getItem(OFFLINE_SESSION_KEY) === "true";
-        const cached = offlineEnabled ? await getLatestOfflineSnapshot().catch(() => null) : null;
-        if (cached) applySnapshot(cached);
+        if (cached && refreshAt > 0 && Math.abs(Date.now() - refreshAt) < 60_000) setToast("Carga concluída. Aplicativo atualizado.");
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) returnToLogin();
+        else await restoreOffline();
+      } finally {
         setCheckingSession(false);
       }
     };
@@ -1850,11 +1864,47 @@ export function SalesApp() {
           setScreen("home");
           replaceHistoryView("home");
           localStorage.setItem(OFFLINE_SESSION_KEY, "true");
-          void loadCachedData(loginData.sellerId).then(() => makeLoad());
+          void loadCachedData(loginData.sellerId, loginData.userId).then(() => makeLoad());
         }}
       />
     );
   }
+
+  const duplicateDraft = async (draft: OrderDraft) => {
+    const targetSeller = Number(draft.sellerId || sellerId);
+    if (!online && targetSeller !== sellerId) throw new Error(DELEGATED_ORDER_OFFLINE);
+    let priceData: OrderPriceResult;
+    if (online) {
+      priceData = await api<OrderPriceResult>('/api/sankhya/order-prices', {
+        method: 'POST', cache: 'no-store', headers: { 'Content-Type':'application/json' },
+        body: JSON.stringify({ partner: draft.partner.CODPARC, company: Number(draft.companyCode || 0), seller: targetSeller, products: [...new Set(draft.cart.map(item => Number(item.CODPROD)))] }),
+      });
+    } else {
+      if (offlineData?.seller.sellerId !== targetSeller || !offlineData.basePrices) throw new Error('Faça uma nova carga para atualizar os preços antes de duplicar.');
+      const binding = offlineData.partnerCompanies?.find(row => Number(row.CODPARC)===Number(draft.partner.CODPARC) && (!draft.companyCode || Number(row.CODEMP)===draft.companyCode));
+      if (!binding) throw new Error('Cliente sem tabela nesta empresa. Conecte-se para atualizar o cadastro.');
+      priceData = { company: Number(binding.CODEMP), priceCode: Number(binding.CODTAB), priceName: String(offlineData.tables.find(row => Number(row.CODTAB)===Number(binding.CODTAB))?.NOMETAB || ''), rows: offlineData.basePrices };
+    }
+    const baseCart = refreshDraftPrices(draft.cart, priceData.rows, priceData.company, priceData.priceCode, true);
+    const promotionData = online
+      ? await api<Promotions>(`/api/sankhya/promotions?seller=${targetSeller}`, { cache: 'no-store' })
+      : offlineData?.promotions?.seller === targetSeller ? offlineData.promotions : null;
+    if (!promotionData) throw new Error('Faça uma nova carga para atualizar os descontos antes de duplicar.');
+    draft = { ...draft, companyCode: priceData.company, priceCode: priceData.priceCode, priceName: priceData.priceName, cart: applyPromotions(baseCart, promotionData, {
+      partner: Number(draft.partner.CODPARC), company: priceData.company,
+      table: priceData.priceCode, negotiation: draft.negotiation, operation: Number(draft.operation || 5),
+    }) };
+    await saveDraft(draft);
+    setPreparedDuplicate({ draftId: draft.id, sellerId: targetSeller, online,
+      priceKey: duplicatePricingKey(draft.partner.CODPARC, priceData.company, priceData.priceCode, draft.cart), promotions: promotionData });
+    setActiveDraft(draft);
+    setStartingPartner(draft.partner);
+    setOrderSellerId(draft.sellerId ?? sellerId);
+    setOrderSellerName(draft.sellerName || sellerName);
+    pushHistoryView("new");
+    setScreen("new");
+    setToast("Pedido duplicado como novo rascunho. Revise antes de enviar.");
+  };
 
   const firstLoad = !offlineData || offlineData.seller.sellerId !== sellerId;
   if (syncing || firstLoad) {
@@ -1863,24 +1913,26 @@ export function SalesApp() {
         <section className="first-load-card" aria-labelledby="first-load-title" aria-busy={syncing}>
           <BrandMark />
           <div className="first-load-icon"><Database size={28} /></div>
-          <h1 id="first-load-title">{loadError ? "Não foi possível concluir a carga" : firstLoad ? "Preparando seu aplicativo" : "Atualizando seu aplicativo"}</h1>
+          <h1 id="first-load-title">{loadError ? "Não foi possível concluir a carga" : !syncing ? "Faça a primeira carga" : firstLoad ? "Preparando seu aplicativo" : "Atualizando seu aplicativo"}</h1>
           <p>{loadError
             ? "Tente novamente para concluir a carga."
-            : firstLoad
+            : !syncing
+              ? "Não há uma carga salva para este usuário neste aparelho."
+              : firstLoad
               ? "Estamos fazendo a primeira carga de dados. O app será liberado assim que tudo estiver salvo neste aparelho."
               : "O app será liberado assim que os dados atualizados estiverem salvos neste aparelho."}</p>
-          {!loadError ? (
+          {syncing ? (
             <div role="status" aria-live="polite">
               <progress className="first-load-progress" aria-label="Carga em andamento" />
               <p className="first-load-stage">{loadStage}</p>
               <small>Aguarde e mantenha esta página aberta. Isso pode levar alguns minutos.</small>
             </div>
           ) : (
-            <div className="first-load-error" role="alert">
-              <p>{loadError}</p>
-              <button className="primary" disabled={!online || syncing} onClick={() => void makeLoad(true, screen === "more")}>Tentar novamente</button>
+            <div className="first-load-error" role={loadError ? "alert" : undefined}>
+              {loadError && <p>{loadError}</p>}
+              <button className="primary" disabled={!online} onClick={() => void makeLoad(true, screen === "more")}>{loadError ? "Tentar novamente" : "Fazer carga"}</button>
               {!online && <small>Conecte-se à internet para continuar.</small>}
-              <button className="secondary" disabled={syncing} onClick={() => void logout()}>Voltar ao login</button>
+              <button className="secondary" onClick={() => void logout()}>Voltar ao login</button>
             </div>
           )}
         </section>
@@ -1932,41 +1984,7 @@ export function SalesApp() {
             appliedFrom={orderFilters.from}
             appliedTo={orderFilters.to}
             onNew={openNewOrder}
-            onDuplicate={async (draft) => {
-              const targetSeller = Number(draft.sellerId || sellerId);
-              if (!online && targetSeller !== sellerId) throw new Error(DELEGATED_ORDER_OFFLINE);
-              let priceData: OrderPriceResult;
-              if (online) {
-                priceData = await api<OrderPriceResult>('/api/sankhya/order-prices', {
-                  method: 'POST', cache: 'no-store', headers: { 'Content-Type':'application/json' },
-                  body: JSON.stringify({ partner: draft.partner.CODPARC, company: Number(draft.companyCode || 0), seller: targetSeller, products: [...new Set(draft.cart.map(item => Number(item.CODPROD)))] }),
-                });
-              } else {
-                if (offlineData?.seller.sellerId !== targetSeller || !offlineData.basePrices) throw new Error('Faça uma nova carga para atualizar os preços antes de duplicar.');
-                const binding = offlineData.partnerCompanies?.find(row => Number(row.CODPARC)===Number(draft.partner.CODPARC) && (!draft.companyCode || Number(row.CODEMP)===draft.companyCode));
-                if (!binding) throw new Error('Cliente sem tabela nesta empresa. Conecte-se para atualizar o cadastro.');
-                priceData = { company: Number(binding.CODEMP), priceCode: Number(binding.CODTAB), priceName: String(offlineData.tables.find(row => Number(row.CODTAB)===Number(binding.CODTAB))?.NOMETAB || ''), rows: offlineData.basePrices };
-              }
-              const baseCart = refreshDraftPrices(draft.cart, priceData.rows, priceData.company, priceData.priceCode, true);
-              const promotionData = online
-                ? await api<Promotions>(`/api/sankhya/promotions?seller=${targetSeller}`, { cache: 'no-store' })
-                : offlineData?.promotions?.seller === targetSeller ? offlineData.promotions : null;
-              if (!promotionData) throw new Error('Faça uma nova carga para atualizar os descontos antes de duplicar.');
-              draft = { ...draft, companyCode: priceData.company, priceCode: priceData.priceCode, priceName: priceData.priceName, cart: applyPromotions(baseCart, promotionData, {
-                partner: Number(draft.partner.CODPARC), company: priceData.company,
-                table: priceData.priceCode, negotiation: draft.negotiation, operation: Number(draft.operation || 5),
-              }) };
-              await saveDraft(draft);
-              setPreparedDuplicate({ draftId: draft.id, sellerId: targetSeller, online,
-                priceKey: duplicatePricingKey(draft.partner.CODPARC, priceData.company, priceData.priceCode, draft.cart), promotions: promotionData });
-              setActiveDraft(draft);
-              setStartingPartner(draft.partner);
-              setOrderSellerId(draft.sellerId ?? sellerId);
-              setOrderSellerName(draft.sellerName || sellerName);
-              pushHistoryView("new");
-              setScreen("new");
-              setToast("Pedido duplicado como novo rascunho. Revise antes de enviar.");
-            }}
+            onDuplicate={duplicateDraft}
             onDeleteDraft={(id) => {
               removeDraft(id);
               setToast("Rascunho excluído.");
@@ -1998,6 +2016,8 @@ export function SalesApp() {
             currentSellerId={sellerId}
             currentSellerName={sellerName || user}
             onCreateOrder={openOrderForClient}
+            onDuplicate={duplicateDraft}
+            offlineData={offlineData}
           />
         ) : screen === "goals" ? (
           <GoalsScreen key={userId} online={online} onNotice={message=>setToast(message)} />
@@ -3155,22 +3175,10 @@ function OrdersScreen({
     duplicateLoadingRef.current = true;
     setDraftMenuId(null); setDuplicateError(''); setLoadingDuplicate(true);
     try {
-      const result = await api<{ draft: OrderDraft }>(`/api/sankhya/order-report?nunota=${Number(order.NUNOTA)}&purpose=duplicate`, {
-        cache: 'no-store', headers: { 'X-FV-User-Id': String(currentUserId), 'X-FV-Seller-Id': String(currentSellerId) },
-      });
-      if (!result.draft?.cart?.length) throw new Error('Pedido sem itens para duplicar.');
-      setDuplicateSource(result.draft);
+      setDuplicateSource(await loadOrderForDuplication(Number(order.NUNOTA), currentUserId, currentSellerId));
     } catch (e) { setDuplicateError(e instanceof Error ? e.message : 'Não foi possível consultar os itens do pedido.'); }
     finally { duplicateLoadingRef.current = false; setLoadingDuplicate(false); }
   };
-  useEffect(() => {
-    if (!draftMenuId) return;
-    const closeMenu = (event: MouseEvent) => {
-      if (!(event.target instanceof Element) || !event.target.closest(".draft-actions")) setDraftMenuId(null);
-    };
-    document.addEventListener("click", closeMenu);
-    return () => document.removeEventListener("click", closeMenu);
-  }, [draftMenuId]);
   const applySuggestedPeriod = (from: string, to: string) => {
     setDateFrom(from);
     setDateTo(to);
@@ -3300,14 +3308,7 @@ function OrdersScreen({
     setOpeningOrderDocument(key);
     setOrderDocumentError("");
     try {
-      const response = await fetch(`/api/sankhya/order-documents?nunota=${Number(order.NUNOTA)}&action=${action}`);
-      if (!response.ok) {
-        const result = await response.json().catch(() => ({})) as { error?: string };
-        throw new Error(result.error || "Documento não disponível no Sankhya.");
-      }
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (new TextDecoder().decode(bytes.slice(0, 4)) !== "%PDF") throw new Error("O Sankhya retornou um arquivo inválido.");
-      tab.show(new Blob([bytes], { type: "application/pdf" }));
+      tab.show(await fetchOrderPdf(Number(order.NUNOTA), action));
     } catch (error) {
       tab.close();
       setOrderDocumentError(error instanceof Error ? error.message : "Não foi possível abrir o documento.");
@@ -3388,29 +3389,29 @@ function OrdersScreen({
               <div className="order-client orders-entry-client"><strong title={`${draft.partner.CODPARC} - ${draft.partner.NOMEPARC}`}>{draft.partner.CODPARC} - {draft.partner.NOMEPARC}</strong><div className="orders-entry-meta"><span>Vendedor: {sellerNameForDraft(draft)}</span><time title="Última alteração">{new Date(draft.updatedAt).toLocaleDateString("pt-BR")}</time></div></div>
               <strong className="orders-entry-total">{money(cartTotal(draft.cart))}</strong>
               <div className="orders-entry-action"><button className="secondary orders-resume" onClick={() => onResume({ ...draft, sellerName: sellerNameForDraft(draft) })}>Continuar <ChevronRight size={15} /></button></div>
-              <div className={`draft-actions${draftMenuId === draft.id ? " menu-open" : ""}`} onClick={(event) => event.stopPropagation()}>
-                <button className="draft-menu-trigger" aria-label="Mais opções do rascunho" aria-expanded={draftMenuId === draft.id} onClick={() => setDraftMenuId((current) => current === draft.id ? null : draft.id)}><MoreVertical size={20} /></button>
+              <div className="draft-actions">
+                <button type="button" className="draft-menu-trigger" aria-label="Mais opções do rascunho" aria-haspopup="dialog" aria-expanded={draftMenuId === draft.id} onClick={() => setDraftMenuId(draft.id)}><MoreVertical size={20} /></button>
                 {draftMenuId === draft.id && (
-                  <div className="draft-menu" role="menu">
-                    <button role="menuitem" className="draft-report" disabled={reportingDraftKey !== null} onClick={() => {
+                  <OrderActionsDialog title="Opções do rascunho" onClose={() => setDraftMenuId(null)}>
+                    <button type="button" className="draft-report" disabled={reportingDraftKey !== null} onClick={() => {
                       setDraftMenuId(null);
                       void reportDraft(draft);
                     }}>{reportingDraftKey === `${draft.id}:standard` ? <LoaderCircle className="spin" size={14} /> : <FileText size={14} />} Relatório do pedido</button>
-                    <button role="menuitem" className="draft-report" disabled={reportingDraftKey !== null} onClick={() => {
+                    <button type="button" className="draft-report" disabled={reportingDraftKey !== null} onClick={() => {
                       setDraftMenuId(null);
                       void reportDraft(draft, true);
                     }}>{reportingDraftKey === `${draft.id}:barcode` ? <LoaderCircle className="spin" size={14} /> : <Barcode size={14} />} Pedido com Código de barras</button>
-                    <button role="menuitem" className="send-draft" disabled={!online || !draft.cart.length} onClick={() => {
+                    <button type="button" className="send-draft" disabled={!online || !draft.cart.length} onClick={() => {
                       setDraftPendingSend({ ...draft, sellerName: sellerNameForDraft(draft) });
                       setDraftSendError("");
                       setDraftMenuId(null);
                     }}><Send size={14} /> Enviar</button>
-                    <button role="menuitem" className="draft-report" onClick={() => { setDraftMenuId(null); setDuplicateError(''); setDuplicateSource({ ...draft, sellerName: sellerNameForDraft(draft) }); }}><Copy size={14} /> Duplicar pedido</button>
-                    <button role="menuitem" className="danger" onClick={() => {
+                    <button type="button" className="draft-report" onClick={() => { setDraftMenuId(null); setDuplicateError(''); setDuplicateSource({ ...draft, sellerName: sellerNameForDraft(draft) }); }}><Copy size={14} /> Duplicar pedido</button>
+                    <button type="button" className="danger" onClick={() => {
                       setDraftPendingDeletion(draft);
                       setDraftMenuId(null);
                     }}>Excluir rascunho</button>
-                  </div>
+                  </OrderActionsDialog>
                 )}
               </div>
             </article>
@@ -3439,14 +3440,14 @@ function OrdersScreen({
                     </div>
                 )}
               </div>
-                    <div className={`draft-actions sent-order-actions${draftMenuId === `pedido-${order.NUNOTA}` ? " menu-open" : ""}`} onClick={(event) => event.stopPropagation()}>
-                      <button className="draft-menu-trigger" aria-label={`Mais opções do pedido ${order.NUNOTA}`} aria-expanded={draftMenuId === `pedido-${order.NUNOTA}`} onClick={() => setDraftMenuId(current => current === `pedido-${order.NUNOTA}` ? null : `pedido-${order.NUNOTA}`)}><MoreVertical size={20} /></button>
-                      {draftMenuId === `pedido-${order.NUNOTA}` && <div className="draft-menu" role="menu">
-                        <button role="menuitem" className="draft-report" disabled={!online || reportingDraftKey !== null} onClick={() => void reportSentOrder(order)}><FileText size={14} /> Relatório do pedido</button>
-                        <button role="menuitem" className="draft-report" disabled={!online || reportingDraftKey !== null} onClick={() => void reportSentOrder(order, true)}><Barcode size={14} /> Pedido com Código de barras</button>
-                        <button role="menuitem" className="draft-report" disabled={!online || loadingDuplicate} onClick={() => void duplicateSentOrder(order)}><Copy size={14} /> Duplicar pedido</button>
+                    <div className="draft-actions sent-order-actions">
+                      <button type="button" className="draft-menu-trigger" aria-label={`Mais opções do pedido ${order.NUNOTA}`} aria-haspopup="dialog" aria-expanded={draftMenuId === `pedido-${order.NUNOTA}`} onClick={() => setDraftMenuId(`pedido-${order.NUNOTA}`)}><MoreVertical size={20} /></button>
+                      {draftMenuId === `pedido-${order.NUNOTA}` && <OrderActionsDialog title={`Opções do pedido ${order.NUNOTA}`} onClose={() => setDraftMenuId(null)}>
+                        <button type="button" className="draft-report" disabled={!online || reportingDraftKey !== null} onClick={() => void reportSentOrder(order)}><FileText size={14} /> Relatório do pedido</button>
+                        <button type="button" className="draft-report" disabled={!online || reportingDraftKey !== null} onClick={() => void reportSentOrder(order, true)}><Barcode size={14} /> Pedido com Código de barras</button>
+                        <button type="button" className="draft-report" disabled={!online || loadingDuplicate} onClick={() => void duplicateSentOrder(order)}><Copy size={14} /> Duplicar pedido</button>
                         {!online && <small>Conecte-se para consultar os itens do pedido.</small>}
-                      </div>}
+                      </OrderActionsDialog>}
                     </div>
             </article>
           ))}
@@ -3503,6 +3504,8 @@ function ClientsScreen({
   currentSellerId,
   currentSellerName,
   onCreateOrder,
+  onDuplicate,
+  offlineData,
 }: {
   currentUserId: number;
   clients: Client[];
@@ -3513,16 +3516,19 @@ function ClientsScreen({
   currentSellerId: number;
   currentSellerName: string;
   onCreateOrder: (client: Client, sellerId: number, sellerName: string) => void;
+  onDuplicate: (draft: OrderDraft) => Promise<void>;
+  offlineData: OfflineSnapshot | null;
 }) {
   const [query, setQuery] = useState("");
   const [registrationOpen, setRegistrationOpen] = useState(false);
   const [registrationNotice, setRegistrationNotice] = useState("");
   const [selectedClient, setSelectedClient] = useState<Client | null>(null);
+  const [duplicateSource, setDuplicateSource] = useState<OrderDraft | null>(null);
   const [selectedSellerId, setSelectedSellerId] = useState(currentSellerId);
   const [sellers, setSellers] = useState<DashboardSeller[]>([]);
   const [portfolio, setPortfolio] = useState<Client[]>(clients);
   const [portfolioSellerId, setPortfolioSellerId] = useState(currentSellerId);
-  useEffect(() => setSelectedClient(null), [currentUserId, currentSellerId, selectedSellerId]);
+  useEffect(() => { setSelectedClient(null); setDuplicateSource(null); }, [currentUserId, currentSellerId, selectedSellerId]);
   const [loadingSelectedPortfolio, setLoadingSelectedPortfolio] = useState(false);
   useEffect(() => setSelectedSellerId(currentSellerId), [currentSellerId]);
   useEffect(() => {
@@ -3607,7 +3613,16 @@ function ClientsScreen({
           {!isLoading && !filtered.length && <div className="empty-state">{cityFilter.cityLabel ? `Nenhum cliente encontrado em ${cityFilter.cityLabel}.` : query.trim() ? "Nenhum cliente encontrado." : "Nenhum cliente nesta carteira."}</div>}
         </div>
       </section>
-      {selectedClient && <ClientDetailsPanel key={`${currentUserId}:${selectedSellerId}:${selectedClient.CODPARC}`} client={selectedClient} orders={selectedSellerId === currentSellerId ? orders : []} userId={currentUserId} sessionSellerId={currentSellerId} sellerId={selectedSellerId} online={online} onCreateOrder={() => { setSelectedClient(null); onCreateOrder(selectedClient, selectedSellerId, selectedSellerName); }} onClose={() => setSelectedClient(null)} />}
+      {selectedClient && <ClientDetailsPanel key={`${currentUserId}:${selectedSellerId}:${selectedClient.CODPARC}`} client={selectedClient} orders={selectedSellerId === currentSellerId ? orders : []} userId={currentUserId} sessionSellerId={currentSellerId} sellerId={selectedSellerId} online={online}
+        onCreateOrder={() => { setSelectedClient(null); onCreateOrder(selectedClient, selectedSellerId, selectedSellerName); }}
+        onDuplicateOrder={async (orderId, signal) => {
+          const source = await loadOrderForDuplication(orderId, currentUserId, currentSellerId, signal);
+          if (signal.aborted) return;
+          if (source.sellerId !== selectedSellerId || Number(source.partner.CODPARC) !== Number(selectedClient.CODPARC)) throw new Error("O pedido não pertence a este cliente e vendedor.");
+          setDuplicateSource(source);
+        }}
+        onClose={() => setSelectedClient(null)} />}
+      {selectedClient && duplicateSource && <DuplicateOrderPanel source={duplicateSource} userId={currentUserId} sessionSellerId={currentSellerId} sellerId={selectedSellerId} sellerName={duplicateSource.sellerName || selectedSellerName} online={online} offlineData={offlineData} onClose={() => setDuplicateSource(null)} onDuplicate={onDuplicate} />}
       {registrationOpen && <ClientRegistrationForm key={`${currentUserId}:${selectedSellerId}`} userId={currentUserId} sessionSellerId={currentSellerId} sellerId={selectedSellerId} sellerName={selectedSellerName} online={online}
         onClose={() => setRegistrationOpen(false)} onCreated={(id, data) => {
           setRegistrationOpen(false);
@@ -5144,6 +5159,11 @@ function NewOrderV2({
         {phase === "products" && (
           <section className="form-section products-section">
             <div className="compact-product-filters">
+              <div className="search-box product-search">
+                <Search size={19} aria-hidden="true" />
+                <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar produto" aria-label="Pesquisar produto" />
+                {search && <button type="button" className="product-search-clear" onClick={() => setSearch("")} aria-label="Limpar busca"><X size={16} aria-hidden="true" /></button>}
+              </div>
               <div className="product-catalog-filter-row">
                 <div className="product-filter-tabs" role="group" aria-label="Filtros dos produtos">
                   <button className={brand ? "active" : ""} onClick={openBrandFilter}>
@@ -5165,20 +5185,15 @@ function NewOrderV2({
                 <button className={productHighlight === "lastPurchase" ? "active" : ""} onClick={() => setProductHighlight((current) => current === "lastPurchase" ? "" : "lastPurchase")}>Última compra</button><span />
                 <button className={productHighlight === "bestSellers" ? "active" : ""} onClick={() => setProductHighlight((current) => current === "bestSellers" ? "" : "bestSellers")}>Mais vendidos</button>
               </div>
-              {(brand || selectedGroups.length > 0 || search.trim() || productHighlight) && (
+              {(brand || selectedGroups.length > 0 || productHighlight) && (
                 <div className="product-filter-actions">
                   <button onClick={clearProductFilters}><X size={14} /> Limpar filtros</button>
                 </div>
               )}
-              <span className="search-box product-search">
-                <Search size={22} />
-                <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Pesquisar..." aria-label="Pesquisar produto" />
-                <SlidersHorizontal size={22} />
-              </span>
             </div>
             <div className="product-list">
               {!browseProducts ? <div className="empty-state product-filter-empty"><Filter size={22} /> Selecione uma marca, grupo ou pesquise um produto</div> :
-                loadingProducts ? <div className="empty-state"><LoaderCircle className="spin" /> Consultando tabela, estoque e mobilidade...</div> :
+                loadingProducts ? <div className="empty-state" role="status"><LoaderCircle className="spin" /> Carregando produtos…</div> :
                   products.map((product) => {
                     const priced = promotionalProduct(product);
                     const finalPrice = adjustedUnitPrice(priced);
@@ -5188,16 +5203,23 @@ function NewOrderV2({
                     return (
                     <article key={product.CODPROD} className={quantityOf(product) ? "selected" : ""}>
                       <button className="product-icon product-image-button" onClick={() => setProductImagePreview(product)} aria-label={`Ampliar imagem de ${product.DESCRPROD}`}><Sprout size={22} /><img src={productImageUrl(product)} alt="" onError={(event) => event.currentTarget.remove()} /></button>
-                      <div className="product-info"><button className="product-name-button" onClick={() => openProductDetails(product)} title={`Ver lotes de ${product.DESCRPROD}`}><strong>{product.CODPROD} - {product.DESCRPROD}</strong></button><small>Cód. {product.CODPROD} · {product.CODVOL}{product.MARCA ? ` · ${product.MARCA}` : ""}</small>{inStock ? <span className="product-stock"><PackageCheck size={14} /><strong>{Number(product.DISPONIVEL).toLocaleString("pt-BR")}</strong> disponíveis</span> : <span className="product-stock out-of-stock">Sem estoque</span>}</div>
-                      <div className="product-price">{hasPrice ? <><strong>{money(finalPrice)}</strong>{finalPrice < Number(priced.VLRVENDA) - 0.00001 && <small className="product-table-price">Tabela: {money(Number(priced.VLRVENDA))}</small>}<small>por {product.CODVOL}{priced.promotionId ? ' · Promoção' : ''}</small></> : <small>Sem preço na tabela</small>}</div>
+                      <div className="product-info">
+                        <button type="button" className="product-name-button" onClick={() => openProductDetails(product)} title={`Ver detalhes de ${product.DESCRPROD}`}><strong>{product.DESCRPROD}</strong></button>
+                        <small>Cód. {product.CODPROD}{product.MARCA && product.MARCA !== "SEM MARCA" ? ` · ${product.MARCA}` : ""}</small>
+                        {inStock ? <span className="product-stock"><PackageCheck size={13} aria-hidden="true" /><strong>{Number(product.DISPONIVEL).toLocaleString("pt-BR")}</strong> disponíveis</span> : <span className="product-stock out-of-stock">Sem estoque</span>}
+                      </div>
+                      <div className="product-price">{hasPrice ? <>
+                        <div className="product-unit-price"><strong>{money(finalPrice)}</strong><small>/ {product.CODVOL}</small></div>
+                        {finalPrice < Number(priced.VLRVENDA) - 0.00001 && <small className="product-table-price" title="Preço de tabela">De {money(Number(priced.VLRVENDA))}{priced.promotionId ? " · Promoção" : ""}</small>}
+                      </> : <small>Sem preço na tabela</small>}</div>
                       {selected ? (
                         <div className="product-order-controls"><div className="quantity"><button type="button" onClick={() => setQuantity(product, -1)} aria-label={`Diminuir quantidade de ${product.DESCRPROD}`}><Minus size={16} /></button><strong>{quantityOf(product)}</strong><button type="button" disabled={!hasPrice} onClick={() => setQuantity(product, 1)} aria-label={`Aumentar quantidade de ${product.DESCRPROD}`}><Plus size={16} /></button></div><OrderAdjustmentField item={selected} onEdit={value => setAdjustment(product, value)} /></div>
-                      ) : <button className="add-button" disabled={!hasPrice} onClick={() => setQuantity(product, 1)}><Plus size={17} /> Adicionar</button>}
+                      ) : <button type="button" className="add-button" disabled={!hasPrice} onClick={() => setQuantity(product, 1)}><Plus size={16} aria-hidden="true" /> Adicionar</button>}
                     </article>
                     );
                   })}
               {hasMoreProducts && <div ref={productLoadMoreRef} className="product-load-more" aria-live="polite">{loadingMoreProducts && <><LoaderCircle className="spin" size={16} /> Carregando mais produtos...</>}</div>}
-              {browseProducts && !loadingProducts && !products.length && <div className="empty-state">Nenhum produto elegível encontrado.</div>}
+              {browseProducts && !loadingProducts && !products.length && <div className="empty-state">Nenhum produto encontrado.</div>}
             </div>
           </section>
         )}

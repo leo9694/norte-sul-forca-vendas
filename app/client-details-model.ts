@@ -1,3 +1,5 @@
+import { isOrderBilled } from './order-status.ts';
+
 export type ClientDetailRow = Record<string, string | number | null>;
 export type ClientDetails = {
   client: ClientDetailRow;
@@ -17,8 +19,24 @@ export function clientOrderHistory(rows: ClientDetailRow[], partnerId: number): 
 
 export function clientDetailDate(value: string | number | null | undefined): string {
   if (!value) return 'Não informada';
-  const date = String(value);
-  if (/^\d{2}\/\d{2}\/\d{4}/.test(date)) return date.slice(0, 10);
-  const iso = date.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return iso ? `${iso[3]}/${iso[2]}/${iso[1]}` : date;
+  const iso = clientDateKey(value);
+  return iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : String(value);
+}
+
+function clientDateKey(value: ClientDetailRow[string]): string {
+  const text = String(value ?? '').trim();
+  const iso = text.match(/^(\d{4}-\d{2}-\d{2})(?=$|[T ])/);
+  const local = text.match(/^(\d{2})\/(\d{2})\/(\d{4})(?=$|[ T])/) ?? text.match(/^(\d{2})(\d{2})(\d{4})(?=$|[ T])/);
+  const key = iso?.[1] ?? (local ? `${local[3]}-${local[2]}-${local[1]}` : '');
+  const time = Date.parse(key);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === key ? key : '';
+}
+
+export function filterClientOrderDates(orders: ClientDetailRow[], field: 'DTNEG' | 'DTFAT', from: string, to: string) {
+  if (!from && !to) return orders;
+  return orders.filter(order => {
+    if (field === 'DTFAT' && !isOrderBilled(order)) return false;
+    const day = clientDateKey(order[field]);
+    return day && (!from || day >= from) && (!to || day <= to);
+  });
 }

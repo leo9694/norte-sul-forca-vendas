@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {ArrowLeft,Building2,Check,ChevronRight,CircleDollarSign,ClipboardList,LoaderCircle,Mail,MapPin,Phone,Plus,Search,Trash2,UserRound,UsersRound,X} from 'lucide-react';
+import {ArrowLeft,Building2,Check,ChevronRight,CircleDollarSign,ClipboardList,Copy,FileText,LoaderCircle,Mail,MapPin,MoreVertical,Phone,Plus,Search,Trash2,UserRound,UsersRound,X} from 'lucide-react';
 import ts from 'typescript';
 import * as detailsModel from '../app/client-details-model.ts';
 import * as registrationModel from '../app/client-registration-model.ts';
@@ -28,12 +28,14 @@ export function renderClients(overrides={}){
   return renderToStaticMarkup(React.createElement(Preview));
 }
 
-export async function renderClientPanel(kind,overrides={}){
+export async function renderClientPanel(kind,overrides={}, menu=null){
   const details=kind==='details';
   const name=details?'ClientDetailsPanel':'ClientRegistrationForm';
   const raw=await readFile(new URL(details?'../app/client-details-panel.tsx':'../app/client-registration-form.tsx',import.meta.url),'utf8');
-  const bindings={React,useState:React.useState,useRef:React.useRef,useId:React.useId,useEffect:React.useEffect,
-    Building2,ClipboardList,LoaderCircle,MapPin,Phone,UserRound,X,ArrowLeft,Check,Plus,Search,Trash2,...detailsModel,...registrationModel,...orderStatus,
+  let hook=0;
+  const bindings={React,useState:initial=>React.useState(++hook===10&&details?menu:initial),useRef:React.useRef,useId:React.useId,useEffect:React.useEffect,
+    Building2,ClipboardList,Copy,FileText,LoaderCircle,MapPin,MoreVertical,Phone,UserRound,X,ArrowLeft,Check,Plus,Search,Trash2,...detailsModel,...registrationModel,...orderStatus,
+    OrderActionsDialog:({title,children})=>React.createElement('section',{'aria-label':title},children),
     localStorage:{getItem:()=>null},RegistrationFeedbackPanel:()=>null};
   const js=compile(raw.replace(/^import[^\n]+\n/gm,'').replace('export function','function'));
   const Panel=new Function(...Object.keys(bindings),js+';return '+name+';')(...Object.values(bindings));
@@ -58,6 +60,16 @@ test('client panel groups contacts and address and keeps order details together'
   assert.match(html,/<h3>Contato principal<\/h3>[\s\S]*E-mail para NF[\s\S]*Município fiscal/);
   assert.match(html,/client-order-heading[\s\S]*Pedido 556[\s\S]*Bonificação[\s\S]*client-order-value[^>]*>R\$\s29,99[\s\S]*Negociação[\s\S]*Faturamento/);
   assert.doesNotMatch(html,/Histórico da última carga\./);
+});
+
+test('client history exposes negotiation and billing filters and gated actions',async()=>{
+  const order={CODPARC:101,NUNOTA:556,DTNEG:'17112026 00:00:00',DTFAT:'18112026',FATURADO:'S',STATUS_FATURAMENTO:'L',NFE_DISPONIVEL:'S'};
+  const html=await renderClientPanel('details',{online:true,orders:[order],onDuplicateOrder(){}},556);
+  assert.match(html,/Filtrar pedidos por data[\s\S]*Negociação[\s\S]*Faturamento[\s\S]*Mais opções do pedido 556/);
+  assert.match(html,/Opções do pedido 556[\s\S]*Abrir NF-e[\s\S]*Duplicar pedido/);
+  assert.doesNotMatch(html.slice(html.indexOf('Opções do pedido 556')),/disabled/);
+  const unavailable=await renderClientPanel('details',{online:true,orders:[{...order,NFE_DISPONIVEL:'N'}],onDuplicateOrder(){}},556);
+  assert.match(unavailable,/<button type="button" disabled="">[^]*?Abrir NF-e/);
 });
 test('portfolio distinguishes loading, empty results and an empty portfolio',()=>{
   const pending=renderClients({isLoading:true});

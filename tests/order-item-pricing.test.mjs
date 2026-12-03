@@ -101,6 +101,8 @@ test('product card displays the final unit price above a smaller red table price
   const available=renderToStaticMarkup(render({...golden,DISPONIVEL:16}));
   assert.match(available,/class="add-button".*Adicionar/);
   assert.match(available,/<strong>16<\/strong> disponíveis/);
+  assert.match(available,/<strong>Golden<\/strong><\/button><small>Cód\. 1058<\/small>/);
+  assert.doesNotMatch(available,/1058 - Golden|por UN/);
   const outOfStock=renderToStaticMarkup(render({...golden,DISPONIVEL:0}));
   assert.match(outOfStock,/class="product-stock out-of-stock">Sem estoque/);
   assert.doesNotMatch(outOfStock,/disponíveis|class="add-button" disabled/);
@@ -108,12 +110,13 @@ test('product card displays the final unit price above a smaller red table price
   assert.match(noPrice,/Sem preço na tabela.*class="add-button" disabled=""/);
   selected=golden;
   const html=renderToStaticMarkup(render(golden));
-  assert.match(html,/<strong>R\$\s3,79<\/strong><small class="product-table-price">Tabela: R\$\s4,49<\/small>/);
+  assert.match(html,/<strong>R\$\s3,79<\/strong><small>\/ UN<\/small><\/div><small class="product-table-price" title="Preço de tabela">De R\$\s4,49 · Promoção<\/small>/);
   assert.match(html,/aria-label="Diminuir quantidade de Golden".*<strong>10<\/strong>.*aria-label="Aumentar quantidade de Golden"/);
   const css=await readFile(new URL('../app/globals.css',import.meta.url),'utf8');
   assert.doesNotMatch(css,/^\s*\.add-button, \.quantity, .*grid-area: action/m);
   assert.match(css,/\.product-list article > :is\(\.add-button, \.quantity, \.product-order-controls\) \{ grid-area: action/);
-  assert.match(css,/\.product-list article\.selected:has\(> \.product-order-controls\).*"action action action"/);
+  assert.match(css,/\.products-section \.product-list article \{[^}]*"price price action"/);
+  assert.match(css,/\.products-section \.product-list article\.selected \{[^}]*"action action action"/);
   assert.match(css,/\.product-price \.product-table-price \{[^}]*color: #b13c35;[^}]*font-size: 9px/);
   assert.match(css,/\.review-unit-prices \{[^}]*font-size: 10px/);
 });
