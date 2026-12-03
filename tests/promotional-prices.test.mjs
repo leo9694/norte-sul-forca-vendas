@@ -117,7 +117,8 @@ test('promotions endpoint authenticates and enforces seller permission before qu
   const js = ts.transpileModule(source.replace(/^import[^\n]+\n/gm, ''), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
   for (const [expired, manager, seller, expected] of [[true,false,20,401], [false,false,21,403], [false,false,0,400], [false,false,20,200], [false,true,21,200]]) {
     let calls = 0;
-    const GET = new Function('requireSession','canAnalyzeOtherSellers','loadPromotions', js.replace('export async function GET','return async function GET'))(async () => { if(expired) throw Error('AUTH_REQUIRED'); return { sellerId:20 }; }, async () => manager, async () => { calls++; return dataset(); });
+    const read = () => {};
+    const GET = new Function('requireSession','canAnalyzeOtherSellers','loadPromotions','queuedSankhyaQuery', js.replace('export async function GET','return async function GET'))(async () => { if(expired) throw Error('AUTH_REQUIRED'); return { sellerId:20 }; }, async (_session, query) => { assert.equal(query,read);return manager; }, async (_session,_seller,query) => { assert.equal(query,read);calls++;return dataset(); },()=>read);
     assert.equal((await GET(new Request(`http://local?seller=${seller}`))).status,expected);
     assert.equal(calls,expected===200?1:0);
   }

@@ -123,7 +123,7 @@ test('opening a prepared duplicate makes no repeat price/promotion calls; changi
   const editor=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='NewOrderV2');
   const findEffect=marker=>editor.body.statements.find(n=>ts.isExpressionStatement(n)&&n.getText(ast).startsWith('useEffect(')&&n.getText(ast).includes(marker)).expression.arguments[0].getText(ast);
   const calls=[],readiness=[],prices={current:'prepared-key'},prepared={current:{sellerId:8,online:true}};
-  const env={prepared,preparedPriceKey:prices,actingSellerId:8,online:true,currentPricingKey:'prepared-key',cartProductCodes:'42',companyCode:1,priceCode:4,partner:{CODPARC:12},setPromotions(){throw Error('Should retain prepared promotions');},setPromotionsError(){},setPricesError(){},setPricesReady:value=>readiness.push(value),api:(url)=>{calls.push(url);return Promise.reject(Error('test response'));}};
+  const env={prepared,preparedPriceKey:prices,actingSellerId:8,online:true,canLoadOrderPromotions:true,currentPricingKey:'prepared-key',cartProductCodes:'42',companyCode:1,priceCode:4,partner:{CODPARC:12},setPromotions(){throw Error('Should retain prepared promotions');},setPromotionsError(){},setPricesError(){},setPricesReady:value=>readiness.push(value),api:(url)=>{calls.push(url);return Promise.reject(Error('test response'));}};
   const run=(marker,bindings)=>new Function(...Object.keys(bindings),compile('const effect='+findEffect(marker)+';')+';return effect();')(...Object.values(bindings));
   run('setPromotions(null)',env);run('preparedPriceKey.current',env);
   assert.deepEqual(calls,[]);assert.deepEqual(readiness,[true]);

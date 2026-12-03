@@ -1,7 +1,9 @@
 // Tabelas derivadas usam somente exceções da vigência atual. Histórico por
 // produto só é permitido na tabela-base (origem igual à própria tabela/zero),
 // conforme SNK_GET_PRECO; uma exceção antiga não pode esconder a herança atual.
-export function priceInheritanceCtes() {
+export function priceInheritanceCtes(rootTable?: number) {
+  const rootFilter = rootTable !== undefined && Number.isSafeInteger(rootTable) && rootTable >= 0
+    ? `WHERE CODTAB = ${rootTable}` : "";
   return `
     CONFIG_PRECOS AS (
       SELECT CODTAB, CODTABORIG, NUTAB, NVL(PERCENTUAL, 0) PERCENTUAL
@@ -16,6 +18,7 @@ export function priceInheritanceCtes() {
       SELECT CODTAB, CODTAB, 0, 0, NUTAB,
              CASE WHEN NVL(CODTABORIG, CODTAB) = CODTAB OR CODTAB = 0 THEN 'S' ELSE 'N' END
         FROM CONFIG_PRECOS
+       ${rootFilter}
       UNION ALL
       SELECT H.CODTAB, C.CODTABORIG, H.PRIORIDADE + 1,
              H.PERCENTUAL + C.PERCENTUAL, O.NUTAB,

@@ -4338,22 +4338,6 @@ function NewOrderV2({
   const [pricesReady, setPricesReady] = useState(false);
   const [pricesError, setPricesError] = useState('');
   useEffect(() => {
-    let active = true;
-    if (prepared.current?.sellerId === actingSellerId && prepared.current.online === online) return;
-    prepared.current = null;
-    setPromotions(null);
-    setPromotionsError('');
-    if (!online) {
-      if (offlineData?.promotions?.seller === actingSellerId) setPromotions(offlineData.promotions);
-      else setPromotionsError('Faça uma nova carga para obter os descontos promocionais antes de continuar.');
-      return;
-    }
-    api<Promotions>(`/api/sankhya/promotions?seller=${actingSellerId}`)
-      .then(data => { if (active) setPromotions(data); })
-      .catch(() => { if (active) setPromotionsError('Não foi possível atualizar as promoções. Reabra o pedido para tentar novamente.'); });
-    return () => { active = false; };
-  }, [online, actingSellerId, offlineData]);
-  useEffect(() => {
     if (!promotions) return;
     setCart(current => applyPromotions(current, promotions, { partner: Number(partner.CODPARC), company: companyCode, table: priceCode, negotiation, operation }));
   }, [promotions, cart, companyCode, priceCode, negotiation, operation, partner.CODPARC]);
@@ -4367,13 +4351,36 @@ function NewOrderV2({
   const [showBrandFilter, setShowBrandFilter] = useState(false);
   const [search, setSearch] = useState("");
   const [productHighlight, setProductHighlight] = useState<"" | "promotion" | "lastPurchase" | "bestSellers">("");
-  const browseProducts = showOutOfStock || Boolean(selectedGroups.length || brand || search.trim() || productHighlight);
+  const hasProductFilters = Boolean(selectedGroups.length || brand || search.trim() || productHighlight);
+  const browseProducts = showOutOfStock || hasProductFilters;
   const [loading, setLoading] = useState(true);
   const [optionsError, setOptionsError] = useState("");
   const [optionsAttempt, setOptionsAttempt] = useState(0);
   const delegatedOrder = actingSellerId !== ownSellerId;
   const delegatedOptionsUnavailable = delegatedOrder && (!online || loading || !!optionsError);
+  const canLoadOrderPromotions = !delegatedOrder || (online && !loading && !optionsError);
+  useEffect(() => {
+    if (!canLoadOrderPromotions || prepared.current?.sellerId === actingSellerId && prepared.current.online === online) return;
+    prepared.current = null;
+    setPromotions(null);
+    setPromotionsError('');
+    if (!online) {
+      if (offlineData?.promotions?.seller === actingSellerId) setPromotions(offlineData.promotions);
+      else setPromotionsError('Faça uma nova carga para obter os descontos promocionais antes de continuar.');
+      return;
+    }
+    const controller = new AbortController();
+    api<Promotions>(`/api/sankhya/promotions?seller=${actingSellerId}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]) })
+      .then(data => { if (!controller.signal.aborted) setPromotions(data); })
+      .catch(() => { if (!controller.signal.aborted) setPromotionsError('Não foi possível atualizar as promoções. Reabra o pedido para tentar novamente.'); });
+    return () => controller.abort();
+  }, [online, actingSellerId, offlineData, canLoadOrderPromotions]);
   const [loadingProducts, setLoadingProducts] = useState(false);
+  const [productSearchError, setProductSearchError] = useState("");
+  const [productSearchAttempt, setProductSearchAttempt] = useState(0);
+  const [loadingProductFilters, setLoadingProductFilters] = useState(false);
+  const [productFiltersError, setProductFiltersError] = useState("");
+  const [productFiltersAttempt, setProductFiltersAttempt] = useState(0);
   const [loadingMoreProducts, setLoadingMoreProducts] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -4535,9 +4542,9 @@ function NewOrderV2({
     Number(item.CODLOCAL) === 1010101
     && (item.CODEMP == null ? companyCode === 1 : Number(item.CODEMP) === companyCode);
 
-  const loadedCatalog = useMemo(() => phase === "products" && offlineData?.seller.sellerId === actingSellerId
+  const loadedCatalog = useMemo(() => phase === "products" && !delegatedOrder && offlineData?.seller.sellerId === actingSellerId
     ? loadedOrderCatalog(offlineData, companyCode, priceCode) : null,
-  [phase, offlineData, actingSellerId, companyCode, priceCode]);
+  [phase, offlineData, delegatedOrder, actingSellerId, companyCode, priceCode]);
   const catalogRows: ApiRow[] | null = useMemo(() => showOutOfStock ? loadedCatalog
     : loadedCatalog?.filter(item => item.DISPONIVEL > 0 && item.VLRVENDA > 0) ?? null,
   [loadedCatalog, showOutOfStock]);
@@ -4641,7 +4648,7 @@ function NewOrderV2({
     });
     return [...consolidated.values()];
   };
-  const useLocalProducts = !online || (catalogRows !== null && !productHighlight);
+  const useLocalProducts = !delegatedOrder && (!online || (catalogRows !== null && !productHighlight));
   const localProducts = useMemo(() => phase === "products" && browseProducts
     && (useLocalProducts || catalogRows !== null) ? filterOfflineProducts() : [],
   [phase, browseProducts, useLocalProducts, catalogRows, offlineData, companyCode, priceCode, selectedGroups, brand, search]);
@@ -4702,7 +4709,7 @@ function NewOrderV2({
   });
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     setLoading(true);
     setOptionsError("");
     if (!online) {
@@ -4712,10 +4719,10 @@ function NewOrderV2({
     }
     api<{ partner: ApiRow; companies: OrderCompany[]; company: number; tables: PriceTable[]; negotiations: Negotiation[]; operations: OrderOperation[] }>(
       `/api/sankhya/data?kind=orderOptions&partner=${partner.CODPARC}&seller=${actingSellerId}&company=${companyCode}`,
-      { cache: "no-store" },
+      { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]) },
     )
       .then((result) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setCompanies(result.companies);
         setOperations(result.operations);
         if (companyCode !== Number(result.company)) setCompanyCode(Number(result.company));
@@ -4731,15 +4738,17 @@ function NewOrderV2({
         }
       })
       .catch((err) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         if (!applyOfflineOptions()) setOptionsError(err.message);
       })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
   }, [partner.CODPARC, companyCode, operation, actingSellerId, delegatedOrder, online, offlineData, optionsAttempt]);
 
   useEffect(() => {
-    if (phase !== "products" || !priceCode) return;
+    if (phase !== "products" || (!showGroupFilter && !showBrandFilter) || !priceCode || delegatedOptionsUnavailable) return;
+    setProductFiltersError("");
+    setLoadingProductFilters(false);
     if (!online || catalogRows !== null) {
       const cachedGroups = offlineGroups();
       setGroups(cachedGroups);
@@ -4747,37 +4756,42 @@ function NewOrderV2({
       setExpandedGroups([]);
       return;
     }
-    let active = true;
+    const controller = new AbortController();
+    setLoadingProductFilters(true);
+    setGroups([]);
+    setBrands([]);
     api<{ rows: ProductGroup[]; brands: ProductBrand[] }>(
       `/api/sankhya/data?kind=productGroups&partner=${partner.CODPARC}&priceCode=${priceCode}&company=${companyCode}&brand=${encodeURIComponent(brand)}&seller=${actingSellerId}&includeOutOfStock=${Number(showOutOfStock)}`,
+      { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]) },
     )
       .then((result) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setGroups(result.rows);
         setBrands(result.brands);
         setExpandedGroups([]);
       })
       .catch((err) => {
-        if (!active) return;
-        const cached = offlineGroups();
+        if (controller.signal.aborted) return;
+        const cached = delegatedOrder ? [] : offlineGroups();
         if (cached.length) setGroups(cached);
-        else setError(err.message);
-      });
-    return () => { active = false; };
-  }, [phase, priceCode, companyCode, brand, partner.CODPARC, actingSellerId, online, offlineData, showOutOfStock, catalogRows]);
+        else setProductFiltersError(err.message);
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoadingProductFilters(false); });
+    return () => controller.abort();
+  }, [phase, showGroupFilter, showBrandFilter, productFiltersAttempt, priceCode, companyCode, brand, partner.CODPARC, actingSellerId, online, offlineData, showOutOfStock, catalogRows, delegatedOrder, delegatedOptionsUnavailable]);
 
   useEffect(() => {
     setProducts([]);
     setProductPage(1);
     setHasMoreProducts(false);
     setLoadingMoreProducts(false);
-    const shouldLoad = phase === "products" && !!priceCode && !!companyCode && browseProducts;
+    setProductSearchError("");
+    const shouldLoad = phase === "products" && !!priceCode && !!companyCode && browseProducts && !delegatedOptionsUnavailable;
     setLoadingProducts(shouldLoad && !useLocalProducts);
     if (!shouldLoad) return;
     const controller = new AbortController();
     catalogRequestRef.current = controller;
     if (useLocalProducts) {
-      setError("");
       setProducts(localProducts.slice(0, PRODUCT_PAGE_SIZE));
       setHasMoreProducts(localProducts.length > PRODUCT_PAGE_SIZE);
       return () => controller.abort();
@@ -4785,7 +4799,6 @@ function NewOrderV2({
     const timer = window.setTimeout(() => {
       setLoadingProducts(true);
       setHasMoreProducts(false);
-      setError("");
       const params = new URLSearchParams({
         kind: "products",
         partner: String(partner.CODPARC),
@@ -4809,18 +4822,18 @@ function NewOrderV2({
         })
         .catch((err) => {
           if (controller.signal.aborted) return;
-          const cached = catalogRows === null ? filterOfflineProducts() : localProducts;
+          const cached = productHighlight || delegatedOrder ? [] : catalogRows === null ? filterOfflineProducts() : localProducts;
           if (cached.length) {
             setProducts(cached.slice(0, PRODUCT_PAGE_SIZE));
             setProductPage(1);
             setHasMoreProducts(false);
           }
-          else setError(err.message);
+          else setProductSearchError(err.message);
         })
         .finally(() => { if (!controller.signal.aborted) setLoadingProducts(false); });
-    }, 220);
+    }, search.trim() ? 220 : 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [phase, selectedGroups.join(","), brand, search, productHighlight, priceCode, companyCode, partner.CODPARC, actingSellerId, useLocalProducts, localProducts, browseProducts, showOutOfStock]);
+  }, [phase, selectedGroups.join(","), brand, search, productHighlight, priceCode, companyCode, partner.CODPARC, actingSellerId, useLocalProducts, localProducts, browseProducts, showOutOfStock, delegatedOptionsUnavailable, delegatedOrder, productSearchAttempt]);
 
   const loadMoreProducts = () => {
     const signal = catalogRequestRef.current?.signal;
@@ -4949,7 +4962,6 @@ function NewOrderV2({
     setGroupSearch("");
     setSearch("");
     setProductHighlight("");
-    setProducts([]);
     setError("");
   };
 
@@ -5096,9 +5108,9 @@ function NewOrderV2({
 
   return (
     <div className="page new-order-page">
-      <header className="new-header">
-        <button className="back-button" onClick={closeOrder}><ArrowLeft size={20} /></button>
-        <div><span className="eyebrow">Pedido de venda</span><h1>{draft ? "Continuar pedido" : "Novo pedido"} — {actingSellerName}</h1></div>
+      <header className="new-header order-editor-header">
+        <button className="back-button" aria-label="Voltar" onClick={closeOrder}><ArrowLeft size={20} /></button>
+        <div className="order-editor-heading"><h1>{draft ? "Continuar pedido" : "Novo pedido"}</h1><p title={actingSellerName}>{actingSellerName}</p></div>
         <span className="draft-saved"><FileText size={15} /> Rascunho automático</span>
         <span className={`sync-badge ${online ? "" : "offline"}`}>
           {online ? <CloudCheck size={16} /> : <CloudOff size={16} />}
@@ -5211,14 +5223,15 @@ function NewOrderV2({
                 <button className={productHighlight === "lastPurchase" ? "active" : ""} onClick={() => setProductHighlight((current) => current === "lastPurchase" ? "" : "lastPurchase")}>Última compra</button><span />
                 <button className={productHighlight === "bestSellers" ? "active" : ""} onClick={() => setProductHighlight((current) => current === "bestSellers" ? "" : "bestSellers")}>Mais vendidos</button>
               </div>
-              {(brand || selectedGroups.length > 0 || productHighlight) && (
+              {hasProductFilters && (
                 <div className="product-filter-actions">
                   <button onClick={clearProductFilters}><X size={14} /> Limpar filtros</button>
                 </div>
               )}
             </div>
             <div className="product-list">
-              {!browseProducts ? <div className="empty-state product-filter-empty"><Filter size={22} /> Selecione uma marca, grupo ou pesquise um produto</div> :
+              {delegatedOptionsUnavailable ? null :
+                !browseProducts ? <div className="empty-state product-filter-empty"><Filter size={22} /> Selecione uma marca, grupo ou pesquise um produto</div> :
                 loadingProducts ? <div className="empty-state" role="status"><LoaderCircle className="spin" /> Carregando produtos…</div> :
                   products.map((product) => {
                     const priced = promotionalProduct(product);
@@ -5245,7 +5258,12 @@ function NewOrderV2({
                     );
                   })}
               {hasMoreProducts && <div ref={productLoadMoreRef} className="product-load-more" aria-live="polite">{loadingMoreProducts && <><LoaderCircle className="spin" size={16} /> Carregando mais produtos...</>}</div>}
-              {browseProducts && !loadingProducts && !products.length && <div className="empty-state">Nenhum produto encontrado.</div>}
+              {browseProducts && !delegatedOptionsUnavailable && !loadingProducts && productSearchError && (
+                <div className="global-error product-search-error" role="alert">
+                  <span>{productSearchError}</span><button type="button" className="secondary" onClick={() => setProductSearchAttempt(current => current + 1)}>Tentar novamente</button>
+                </div>
+              )}
+              {browseProducts && !delegatedOptionsUnavailable && !loadingProducts && !productSearchError && !products.length && <div className="empty-state">Nenhum produto encontrado.</div>}
             </div>
           </section>
         )}
@@ -5312,6 +5330,8 @@ function NewOrderV2({
               <div><span className="eyebrow">Filtrar produtos</span><h2>Marca</h2></div>
               <button className="modal-close" onClick={closeBrandFilter}><X size={20} /></button>
             </header>
+            {loadingProductFilters && <div className="empty-state" role="status"><LoaderCircle className="spin" /> Carregando marcas…</div>}
+            {productFiltersError && <div className="global-error" role="alert">{productFiltersError} <button className="secondary" onClick={() => setProductFiltersAttempt(current => current + 1)}>Tentar novamente</button></div>}
             <div className="brand-filter-list">
               <button className={!pendingBrand ? "selected" : ""} onClick={() => setPendingBrand("")}>
                 <span>Todas as marcas</span>{!pendingBrand && <Check size={19} />}
@@ -5328,7 +5348,6 @@ function NewOrderV2({
                 setBrand(pendingBrand);
                 setSelectedGroups([]);
                 setPendingGroups([]);
-                setProducts([]);
                 closeBrandFilter();
               }}>Aplicar</button>
             </footer>
@@ -5353,7 +5372,9 @@ function NewOrderV2({
               <input value={groupSearch} onChange={(event) => setGroupSearch(event.target.value)} placeholder="Procurar grupo..." />
             </span>
             <div className="group-tree">
-              {rootGroups.length
+              {loadingProductFilters ? <div className="empty-state" role="status"><LoaderCircle className="spin" /> Carregando grupos…</div> :
+                productFiltersError ? <div className="global-error" role="alert">{productFiltersError} <button className="secondary" onClick={() => setProductFiltersAttempt(current => current + 1)}>Tentar novamente</button></div> :
+                rootGroups.length
                 ? rootGroups.map((group) => renderGroupBranch(group))
                 : <div className="empty-state">Nenhum grupo disponível para esta marca e tabela.</div>}
             </div>
@@ -5363,7 +5384,6 @@ function NewOrderV2({
                 <button className="secondary" onClick={closeGroupFilter}>Cancelar</button>
                 <button className="primary" onClick={() => {
                   setSelectedGroups(pendingGroups);
-                  setProducts([]);
                   closeGroupFilter();
                 }}>Aplicar filtros</button>
               </div>

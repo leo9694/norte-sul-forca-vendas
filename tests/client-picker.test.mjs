@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { queueSankhyaRead } from '../app/api/_lib/sankhya-read-queue.ts';
 
 const source = await readFile(new URL('../app/sales-app.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('sales-app.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -58,23 +59,35 @@ test('delegated portfolio and header resolve the requested seller on the server'
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const queries = [];
-  const get = new Function('requireSession', 'canAnalyzeOtherSellers', 'executeQuery', js+';return GET;')(
-    async()=>({sellerId:7}), async()=>true, async(_session,sql)=>{
-      queries.push(sql);
+  const session = {sellerId:7,jsessionid:'delegated-order-fixture'};
+  let inFlight = 0;
+  async function execute(_session, sql) {
+    assert.equal(++inFlight,1,'The same ERP session must not receive simultaneous reads');
+    try {
+      await new Promise(setImmediate);
+      if (sql !== 'PROMOTIONS') queries.push(sql);
       if(sql.includes('FROM TGFVEN')) return [{CODVEND:8}];
       if(sql.includes('FROM TGFPAR P')) return [{CODPARC:23,CODVEND:8,CODEMP:6,CODTAB:9}];
       if(sql.includes('JOIN TGFNTA N')) return [{CODTAB:9}];
+      if(sql.includes('FROM TGFTPV V')) return [{CODTIPVENDA:23}];
+      if(sql.includes('FROM TGFTOP O')) return [{CODTIPOPER:5}];
       return [];
-    });
+    } finally { inFlight--; }
+  }
+  const get = new Function('requireSession', 'canAnalyzeOtherSellers', 'executeSankhyaQuery', 'isConcurrentSankhyaRead', 'queueSankhyaRead', js+';return GET;')(
+    async()=>session, async()=>true, execute,()=>false,queueSankhyaRead);
   const portfolio = await get(new Request('https://app.example/?kind=portfolio&seller=8'));
   assert.equal((await portfolio.json()).rows[0].CODVEND,8);
   assert.match(queries[1],/P\.CODVEND = 8/);
-  const header = await get(new Request('https://app.example/?kind=orderOptions&seller=8&partner=23'));
+  const request = new Request('https://app.example/?kind=orderOptions&seller=8&partner=23');
+  const [header] = await Promise.all([get(request),queueSankhyaRead(session.jsessionid,request.signal,()=>execute(session,'PROMOTIONS'))]);
   assert.match(header.headers.get('cache-control'), /no-store/);
   assert.match(queries[3],/P\.CODPARC = 23[\s\S]*P\.CODVEND = 8/);
   const data = await header.json();
   assert.equal(data.company,6);
   assert.equal(data.tables[0].CODTAB,9);
+  assert.equal(data.negotiations[0].CODTIPVENDA,23);
+  assert.equal(data.operations[0].CODTIPOPER,5);
 });
 
 test('active city scopes name, CPF/CNPJ and customer-code searches', () => {

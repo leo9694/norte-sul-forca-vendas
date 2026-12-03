@@ -21,7 +21,7 @@ const safeDate = (value: string | null) => {
 
 const DASHBOARD_CACHE_TTL_MS = 90 * 1000;
 const dashboardResponseCache = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
-const queuedReadKinds = new Set(["orders", "dashboard", "dashboardSellers", "generalSales", "generalSalesCompanies"]);
+const queuedReadKinds = new Set(["orders", "dashboard", "dashboardSellers", "generalSales", "generalSalesCompanies", "portfolio", "orderOptions", "products", "productGroups", "productLots"]);
 
 export async function GET(request: Request) {
   try {
@@ -694,7 +694,7 @@ export async function GET(request: Request) {
              ${brandFilter}
              ${customerScope}
         )` : `
-        WITH ${priceInheritanceCtes()}, ESTOQUE AS (
+        WITH ${priceInheritanceCtes(priceCode)}, ESTOQUE AS (
           SELECT CODPROD, CODLOCAL, CONTROLE,
                  SUM(ESTOQUE - RESERVADO) DISPONIVEL
             FROM TGFEST
@@ -819,11 +819,11 @@ export async function GET(request: Request) {
       const brand = safeSearch(url.searchParams.get("brand"));
       const highlight = ["promotion", "lastPurchase", "bestSellers"].includes(url.searchParams.get("highlight") ?? "") ? url.searchParams.get("highlight")! : "";
       const productPage = Math.max(1, Math.min(numeric(url.searchParams.get("page"), 1), 10000));
-      const productLimit = Math.max(1, Math.min(numeric(url.searchParams.get("limit"), 15), 50));
+      const productLimit = Math.max(1, Math.min(numeric(url.searchParams.get("limit") ?? "15", 15), 50));
       const firstProductRow = (productPage - 1) * productLimit + 1;
       const lastProductRow = productPage * productLimit;
       if (!partner || !priceCode || !company) return Response.json({ error: "Selecione o cliente, a empresa e a tabela." }, { status: 400 });
-      if (!includeOutOfStock && !productGroups.length && !brand && !search && !highlight) return Response.json({ rows: [] });
+      if (!includeOutOfStock && !productGroups.length && !brand && !search && !highlight) return Response.json({ rows: [], hasMore: false });
       const normalizedSearch = search.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
       const searchTokens = normalizedSearch.split(/\s+/).filter(Boolean).slice(0, 6);
       const searchableText = `TRANSLATE(UPPER(NVL(P.DESCRPROD, '') || ' ' || NVL(P.REFERENCIA, '') || ' ' || NVL(P.MARCA, '')), 'ÁÀÃÂÄÉÈÊËÍÌÎÏÓÒÕÔÖÚÙÛÜÇ', 'AAAAAEEEEIIIIOOOOOUUUUC')`;
@@ -838,9 +838,7 @@ export async function GET(request: Request) {
         ? `AND EXISTS (SELECT 1 FROM TGFDES D WHERE D.CODPROD = P.CODPROD AND D.DTINICIAL <= TRUNC(SYSDATE) AND (D.DTFINAL IS NULL OR D.DTFINAL >= TRUNC(SYSDATE)) AND (D.CODEMP = 0 OR D.CODEMP = ${company}) AND (D.CODTAB = 0 OR D.CODTAB = ${priceCode}) AND (D.CODPARC = 0 OR D.CODPARC = ${partner}))`
         : highlight === "lastPurchase"
           ? `AND P.CODPROD IN (SELECT I.CODPROD FROM TGFITE I JOIN TGFCAB C ON C.NUNOTA = I.NUNOTA WHERE C.CODPARC = ${partner} AND C.TIPMOV = 'V' AND C.STATUSNOTA = 'L' AND C.DTNEG = (SELECT MAX(C2.DTNEG) FROM TGFCAB C2 WHERE C2.CODPARC = ${partner} AND C2.TIPMOV = 'V' AND C2.STATUSNOTA = 'L'))`
-          : highlight === "bestSellers"
-            ? "AND MV.CODPROD IS NOT NULL"
-            : "";
+          : "";
       const productOrder = highlight === "bestSellers"
         ? "RELEVANCIA, SALES_FREQUENCY DESC, DESCRPROD, DISPONIVEL DESC, CODPROD"
         : "RELEVANCIA, DESCRPROD, DISPONIVEL DESC, CODPROD";
@@ -852,6 +850,7 @@ export async function GET(request: Request) {
           SELECT I.CODPROD, SUM(I.QTDNEG) SALES_FREQUENCY
             FROM TGFCAB C
             JOIN TGFITE I ON I.NUNOTA = C.NUNOTA
+            JOIN CANDIDATOS CP ON CP.CODPROD = I.CODPROD
            WHERE C.CODEMP = ${company} AND C.TIPMOV = 'V' AND C.STATUSNOTA = 'L'
              AND C.DTNEG >= ADD_MONTHS(TRUNC(SYSDATE), -12)
            GROUP BY I.CODPROD
@@ -866,13 +865,32 @@ export async function GET(request: Request) {
            END`
         : "0";
       const rows = await executeQuery(session, `
-        WITH ${priceInheritanceCtes()}, ESTOQUE AS (
+        WITH ${priceInheritanceCtes(priceCode)}, CANDIDATOS AS (
+          SELECT P.CODPROD, P.DESCRPROD, P.REFERENCIA, P.CODVOL, P.CODGRUPOPROD, P.AGRUPMIN, P.MARCA
+            FROM TGFPRO P
+           WHERE P.ATIVO = 'S'
+             AND P.AD_MOBILIDADE = 'S'
+             ${groupFilter}
+             ${brandFilter}
+             ${highlightFilter}
+             ${filter}
+             AND EXISTS (
+               SELECT 1 FROM TGFPAR CL
+                 JOIN TGFPAEM PE ON PE.CODPARC = CL.CODPARC AND PE.CODEMP = ${company}
+                WHERE PE.CODTAB = ${priceCode}
+                  AND CL.CODPARC = ${partner}
+                  AND CL.CODVEND = ${dashboardSellerId}
+                  AND CL.CLIENTE = 'S'
+                  AND CL.ATIVO = 'S'
+             )
+        ), ESTOQUE AS (
           SELECT CODEMP, CODPROD, CODLOCAL, CONTROLE,
                  MAX(DTFABRICACAO) DTFABRICACAO, MAX(DTVAL) DTVAL,
                  SUM(ESTOQUE - RESERVADO) DISPONIVEL
             FROM TGFEST
            WHERE CODEMP = ${company} AND ATIVO = 'S'
              AND CODLOCAL = 1010101
+             AND CODPROD IN (SELECT CODPROD FROM CANDIDATOS)
            GROUP BY CODEMP, CODPROD, CODLOCAL, CONTROLE
           HAVING SUM(ESTOQUE - RESERVADO) > 0
         ),
@@ -887,6 +905,7 @@ export async function GET(request: Request) {
                                  AND (T.NUTAB = H.NUTAB_FONTE OR H.ACEITA_HISTORICO = 'S')
            WHERE H.CODTAB = ${priceCode}
              AND T.DTVIGOR <= TRUNC(SYSDATE)
+             AND X.CODPROD IN (SELECT CODPROD FROM CANDIDATOS)
         )${bestSellersCte},
         ITENS AS (
           SELECT P.CODPROD, P.DESCRPROD, P.REFERENCIA, P.CODVOL, P.CODGRUPOPROD, P.AGRUPMIN,
@@ -902,18 +921,12 @@ export async function GET(request: Request) {
                             CASE WHEN PR.CODLOCAL = E.CODLOCAL THEN 1 ELSE 0 END DESC,
                             CASE WHEN PR.CONTROLE = NVL(TRIM(E.CONTROLE), ' ') THEN 1 ELSE 0 END DESC
                  ) RN
-            FROM TGFPRO P
+            FROM CANDIDATOS P
             ${stockJoin} ESTOQUE E ON E.CODPROD = P.CODPROD
             ${stockJoin} PRECOS PR ON PR.CODPROD = P.CODPROD
                            AND (PR.CODLOCAL = ${stockLocation} OR PR.CODLOCAL = 0)
                            AND (PR.CONTROLE = NVL(TRIM(E.CONTROLE), ' ') OR PR.CONTROLE = ' ')
             ${bestSellersJoin}
-           WHERE P.ATIVO = 'S'
-             AND P.AD_MOBILIDADE = 'S'
-             ${groupFilter}
-             ${brandFilter}
-             ${highlightFilter}
-             ${filter}
         ),
         PRODUTOS AS (
           SELECT CODPROD, DESCRPROD, REFERENCIA, CODVOL, CODGRUPOPROD, AGRUPMIN, MARCA,
@@ -929,30 +942,19 @@ export async function GET(request: Request) {
             FROM ITENS
            WHERE RN = 1
              ${includeOutOfStock ? "" : "AND VLRVENDA > 0"}
-             AND EXISTS (
-               SELECT 1
-                 FROM TGFPAR CL
-                 JOIN TGFPAEM PE ON PE.CODPARC = CL.CODPARC AND PE.CODEMP = ${company}
-                WHERE PE.CODTAB = ${priceCode}
-                  AND CL.CODPARC = ${partner}
-                  AND CL.CODVEND = ${dashboardSellerId}
-                  AND CL.CLIENTE = 'S'
-                  AND CL.ATIVO = 'S'
-             )
            GROUP BY CODPROD, DESCRPROD, REFERENCIA, CODVOL, CODGRUPOPROD, AGRUPMIN, MARCA
         )
         SELECT CODPROD, DESCRPROD, REFERENCIA, CODVOL, CODGRUPOPROD, AGRUPMIN, MARCA,
-               CODLOCAL, CONTROLE, DISPONIVEL, LOT_DISPONIVEL, CODTAB, NUTAB, VLRVENDA, TOTAL_COUNT
+               CODLOCAL, CONTROLE, DISPONIVEL, LOT_DISPONIVEL, CODTAB, NUTAB, VLRVENDA
           FROM (
-            SELECT PRODUTOS.*, COUNT(*) OVER () TOTAL_COUNT,
+            SELECT PRODUTOS.*,
                    ROW_NUMBER() OVER (ORDER BY ${productOrder}) PAGE_ROW
               FROM PRODUTOS
           )
-         WHERE PAGE_ROW BETWEEN ${firstProductRow} AND ${lastProductRow}
+         WHERE PAGE_ROW BETWEEN ${firstProductRow} AND ${lastProductRow + 1}
          ORDER BY PAGE_ROW
       `);
-      const total = Number(rows[0]?.TOTAL_COUNT || 0);
-      return Response.json({ rows, hasMore: lastProductRow < total });
+      return Response.json({ rows: rows.slice(0, productLimit), hasMore: rows.length > productLimit });
     }
 
     return Response.json({ error: "Consulta inválida." }, { status: 400 });

@@ -704,6 +704,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .new-order-page { padding-bottom: 105px; }
 .new-header { justify-content: flex-start; }
 .new-header > div { margin-right: auto; }
+.order-editor-heading { min-width: 0; }
+.order-editor-heading h1 { margin: 0; line-height: 1.18; }
+.order-editor-heading p { margin: 4px 0 0; font-size: 12px; font-weight: 700; color: var(--muted); }
+.product-search-error { margin: 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
 .draft-saved { display: flex; align-items: center; gap: 6px; color: var(--blue); background: #eaf2ff; padding: 9px 12px; border-radius: 999px; font-size: 9px; font-weight: 800; }
 .back-button, .icon-button {
   border: 1px solid var(--line); background: white; border-radius: 11px;
@@ -1512,6 +1516,11 @@ textarea:focus { border-color: var(--green); }
   .chat-error { position: fixed; left: 12px; right: 12px; bottom: calc(var(--mobile-nav-height) + 10px); z-index: 30; }
   .new-order-page { padding-bottom: 98px; }
   .new-header h1 { font-size: 24px; }
+  .order-editor-header { gap: 8px; }
+  .order-editor-header > :is(.back-button, .draft-saved, .sync-badge) { flex-shrink: 0; }
+  .order-editor-header .back-button { width: 38px; height: 38px; }
+  .order-editor-header .order-editor-heading h1 { font-size: clamp(17px, 5vw, 22px); }
+  .order-editor-heading p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sync-badge { font-size: 0; padding: 9px; }
   .draft-saved { font-size: 0; padding: 9px; }
   .stepper { margin: 22px 0; }

@@ -1,3 +1,5 @@
+import { queueSankhyaRead } from "./sankhya-read-queue";
+
 const SESSION_COOKIE = "fv_sankhya_session";
 const encoder = new TextEncoder();
 const SESSION_DURATION_HOURS = 12;
@@ -314,6 +316,11 @@ export async function executeQuery(session: SankhyaSession, sql: string, signal 
   return (responseBody.rows ?? []).map((row) =>
     Object.fromEntries(fields.map((field, index) => [field, row[index]])),
   );
+}
+
+export function queuedSankhyaQuery(signal: AbortSignal): typeof executeQuery {
+  return (session, sql) => queueSankhyaRead(session.jsessionid, signal, () =>
+    executeQuery(session, sql, AbortSignal.any([signal, AbortSignal.timeout(60_000)])));
 }
 
 function privilegedSellerAnalysisGroup(value: unknown) {

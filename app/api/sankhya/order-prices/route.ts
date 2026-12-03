@@ -1,4 +1,4 @@
-import { executeQuery, requireSession, canAnalyzeOtherSellers } from '../../_lib/sankhya';
+import { queuedSankhyaQuery, requireSession, canAnalyzeOtherSellers } from '../../_lib/sankhya';
 import { readAllQueryRows } from '../../_lib/query-pagination';
 import { orderPricesSql } from '../../_lib/order-prices';
 
@@ -11,7 +11,8 @@ export async function POST(request: Request) {
       || !Array.isArray(body.products) || !body.products.length || !body.products.every((n: unknown) => Number.isSafeInteger(n) && Number(n)>0)) {
       return Response.json({ error: 'Informe cliente, empresa e produtos válidos.' }, { status: 400 });
     }
-    if (seller!==session.sellerId && !await canAnalyzeOtherSellers(session)) return Response.json({ error: 'Sem permissão.' }, { status: 403 });
+    const executeQuery = queuedSankhyaQuery(request.signal);
+    if (seller!==session.sellerId && !await canAnalyzeOtherSellers(session, executeQuery)) return Response.json({ error: 'Sem permissão.' }, { status: 403 });
     const bindings = await executeQuery(session, `SELECT E.CODEMP,E.CODTAB,N.NOMETAB FROM TGFPAR P
       JOIN TGFPAEM E ON E.CODPARC=P.CODPARC JOIN TGFNTA N ON N.CODTAB=E.CODTAB
       WHERE P.CODPARC=${partner} AND P.CODVEND=${seller} AND P.CLIENTE='S' AND P.ATIVO='S'

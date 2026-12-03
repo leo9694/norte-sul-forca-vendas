@@ -385,7 +385,7 @@ test("provides authenticated shared communication between Sankhya users", async 
   assert.match(styleSource, /\.message-bubble p\s*\{[^}]*font-size:\s*15px/);
 });
 
-test("keeps the new sales-order flow modal, filter-first and draft-aware", async () => {
+test("keeps the new sales-order flow modal, paginated and draft-aware", async () => {
   const source = await readFile(path.join(projectRoot, "app", "sales-app.tsx"), "utf8");
   const activeFlow = source.slice(
     source.indexOf("function NewOrderV2"),
@@ -394,9 +394,9 @@ test("keeps the new sales-order flow modal, filter-first and draft-aware", async
 
   assert.match(source, /function ClientPickerModal/);
   assert.match(source, /Novo pedido — \{sellerName/);
-  assert.match(activeFlow, /Selecione uma marca, grupo ou pesquise um produto/);
+  assert.match(activeFlow, /const shouldLoad = phase === "products" && !!priceCode && !!companyCode && browseProducts && !delegatedOptionsUnavailable/);
   assert.match(source, /normalizeProductSearch/);
-  assert.match(activeFlow, /!selectedGroups\.length && !brand && !search\.trim/);
+  assert.match(activeFlow, /!showGroupFilter && !showBrandFilter/);
   assert.match(activeFlow, />Aplicar</);
   assert.match(activeFlow, /Rascunho automático/);
   assert.match(activeFlow, /kind=productGroups/);
@@ -446,8 +446,9 @@ test("keeps the new sales-order flow modal, filter-first and draft-aware", async
   assert.match(source, /kind=productReferences&products=/);
   assert.match(source, /REFERENCIA: item\.REFERENCIA \|\| references\.get/);
   assert.match(source, /reportDraft\(draft, true\)/);
-  assert.match(source, /navigator\.share/);
-  assert.match(source, /window\.open\("about:blank", "_blank"\)/);
+  const pdfPreview = await readFile(path.join(projectRoot, "app", "pdf-preview.ts"), "utf8");
+  assert.match(source, /const tab = openPdfTab\(\)/);
+  assert.match(pdfPreview, /window\.open\("about:blank", "_blank"\)/);
   assert.match(source, /className="draft-report"/);
   assert.match(activeFlow, /className="order-phase-nav"/);
   assert.match(activeFlow, /Tabela ativa do Grupo ICMS\/ISS para a empresa selecionada/);
@@ -476,7 +477,7 @@ test("sends orders through an authenticated Sankhya service session", async () =
   assert.match(sankhyaSource, /return \{ \.\.\.session, jsessionid: technicalSession\.jsessionid \}/);
   assert.doesNotMatch(logoutSource, /MobileLoginSP\.logout/);
   assert.match(dataSource, /RELEVANCIA/);
-  assert.match(dataSource, /TOTAL_COUNT/);
+  assert.match(dataSource, /hasMore: rows.length > productLimit/);
   assert.match(dataSource, /productLimit/);
   assert.match(dataSource, /P\.AGRUPMIN/);
   assert.match(dataSource, /kind === "productLots"/);

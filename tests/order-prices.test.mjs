@@ -18,8 +18,8 @@ async function request(body={}, {expired=false,manager=false,binding=true,missin
     const codes=sql.match(/X.CODPROD IN \(([^)]+)\)/)[1].split(',').map(Number);
     return codes.map(CODPROD=>({CODEMP:1,CODTAB:4,CODPROD,CODLOCAL:1010101,CONTROLE:' ',NUTAB:200,VLRVENDA:4.49}));
   };
-  const POST = new Function('requireSession','canAnalyzeOtherSellers','executeQuery','readAllQueryRows','orderPricesSql', js.replace('export async function POST','return async function POST'))(
-    async()=>{if(expired)throw Error('AUTH_REQUIRED');return {sellerId:4};},async()=>manager,executeQuery,(query,sql)=>query(sql),orderPricesSql);
+  const POST = new Function('requireSession','canAnalyzeOtherSellers','queuedSankhyaQuery','readAllQueryRows','orderPricesSql', js.replace('export async function POST','return async function POST'))(
+    async()=>{if(expired)throw Error('AUTH_REQUIRED');return {sellerId:4};},async()=>manager,()=>executeQuery,(query,sql)=>query(sql),orderPricesSql);
   const response=await POST(new Request('http://local/api/sankhya/order-prices',{method:'POST',body:JSON.stringify({partner:1193,company:1,products:[1018],...body})}));
   return {response,body:await response.json(),queries};
 }
