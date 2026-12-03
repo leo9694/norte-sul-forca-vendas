@@ -51,6 +51,7 @@ import {
   X,
 } from "lucide-react";
 import { FormEvent, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { animate } from "motion/mini";
 import { readDraftRecords, writeDraftRecord } from "./draft-journal";
 import { createDraftBackupSync } from "./draft-backup-sync";
 import { refreshDraftPrices } from "./draft-prices";
@@ -1169,6 +1170,7 @@ export function SalesApp() {
   const [sellerId, setSellerId] = useState(0);
   const [sellerName, setSellerName] = useState("");
   const [screen, setScreen] = useState<AppScreen>("home");
+  const mainRef = useRef<HTMLElement>(null);
   const [orders, setOrders] = useState<ApiRow[]>([]);
   const [orderInvoiceSummary, setOrderInvoiceSummary] = useState<{ sellerId: number; from: string; to: string; totals: InvoiceTotals } | null>(null);
   const [loadingOrders, setLoadingOrders] = useState(false);
@@ -1194,6 +1196,7 @@ export function SalesApp() {
   const [activeDraft, setActiveDraft] = useState<OrderDraft | null>(null);
   const [preparedDuplicate, setPreparedDuplicate] = useState<PreparedDuplicate | null>(null);
   const [ordersSelection, setOrdersSelection] = useState<{ userId: number; sellerId: number; from: string; to: string } | null>(null);
+  const [overviewSelection, setOverviewSelection] = useState<{ userId: number; sellerId: number; from: string; to: string } | null>(null);
   const [drafts, setDrafts] = useState<OrderDraft[]>([]);
   const [draftsReady, setDraftsReady] = useState(false);
   const [draftBackupIssue, setDraftBackupIssue] = useState("");
@@ -1212,6 +1215,23 @@ export function SalesApp() {
   const canMonitorSales = Boolean(currentSellerAccess);
   const orderFilters = ordersSelection?.userId === userId && (canMonitorSales || ordersSelection.sellerId === sellerId)
     ? ordersSelection : { sellerId, from: currentMonthStart(), to: inputDate(new Date()) };
+  const overviewFilters = overviewSelection?.userId === userId
+    ? { ...overviewSelection, sellerId: canMonitorSales ? overviewSelection.sellerId : sellerId }
+    : { sellerId, from: currentMonthStart(), to: inputDate(new Date()) };
+  const renderHome = () => <HomeScreen sellerName={sellerName || user} online={online}
+    sellers={currentSellerAccess?.sellers ?? []} filters={overviewFilters}
+    onFiltersChange={filters => setOverviewSelection({ ...filters, userId })} />;
+
+  useLayoutEffect(() => {
+    if (!authenticated || !mainRef.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const targets = [...mainRef.current.querySelectorAll<HTMLElement>(
+      ":scope > .page > :is(.desktop-header, .mobile-header, .goals-heading, .new-header, .orders-controls, .dashboard-period-filter, .general-sales-filter, .dashboard-kpis, .general-kpis, .filter-chips, .goals-tabs)",
+    )].filter(element => element.getClientRects().length > 0 && typeof element.animate === "function");
+    if (!targets.length) return;
+    // Don't animate the entire page: fixed controls and popovers must keep their stacking context.
+    const motion = animate(targets, { opacity: [.35, 1], transform: ["translateY(9px)", "none"] }, { duration: .34, ease: [.2, .65, .3, 1] });
+    return () => motion.cancel();
+  }, [authenticated, screen]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1391,6 +1411,7 @@ export function SalesApp() {
     setUnreadMessages(0);
     setSellerAccess(null);
     setOrdersSelection(null);
+    setOverviewSelection(null);
     setOrderInvoiceSummary(null);
     setPreparedDuplicate(null);
     setScreen("home");
@@ -1827,6 +1848,7 @@ export function SalesApp() {
       setUnreadMessages(0);
       setSellerAccess(null);
       setOrdersSelection(null);
+      setOverviewSelection(null);
       setOrderInvoiceSummary(null);
       setScreen("home");
       setLogoutConfirmOpen(false);
@@ -1956,17 +1978,17 @@ export function SalesApp() {
         onMore={() => navigateTo("more")}
         onLogout={requestLogout}
       />
-      <main className="main-shell">
+      <main ref={mainRef} className="main-shell">
         {loadError && <div className="load-fallback-notice" role="status">
           <span><strong>Não foi possível atualizar a carga.</strong> Você pode continuar usando a última carga salva.</span>
           {screen === "more" && <button className="secondary" type="button" disabled={!online} onClick={() => void makeLoad(true, true)}>Tentar novamente</button>}
         </div>}
         {screen === "home" ? (
-          <HomeScreen sellerId={sellerId} sellerName={sellerName || user} online={online} canAnalyzeSellers={canMonitorSales} />
+          renderHome()
         ) : screen === "general-sales" ? (
           canMonitorSales
             ? <GeneralSalesScreen online={online} />
-            : <HomeScreen sellerId={sellerId} sellerName={sellerName || user} online={online} canAnalyzeSellers={canMonitorSales} />
+            : renderHome()
         ) : screen === "orders" ? (
           <OrdersScreen
             currentUserId={userId}
@@ -2386,9 +2408,12 @@ function MonthlySalesChart({ rows }: { rows: GeneralSalesData["monthly"] }) {
       });
     };
     draw();
+    const reveal = typeof canvas.animate === "function" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? animate(canvas, { clipPath: ["inset(0 100% 0 0)", "inset(0)"] }, { duration: .46, ease: [.2, .65, .3, 1] })
+      : null;
     const observer = new ResizeObserver(draw);
     observer.observe(canvas);
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); reveal?.cancel(); };
   }, [rows]);
 
   if (!rows.length) return <div className="dashboard-empty">Sem vendas mensais no período.</div>;
@@ -2411,13 +2436,16 @@ function GeneralSalesScreen({ online }: { online: boolean }) {
 
   useEffect(() => {
     if (!online) return;
-    api<{ rows: GeneralSalesCompany[] }>("/api/sankhya/data?kind=generalSalesCompanies")
+    const controller = new AbortController();
+    api<{ rows: GeneralSalesCompany[] }>("/api/sankhya/data?kind=generalSalesCompanies",
+      { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]) })
       .then((result) => setCompanies(result.rows))
-      .catch(() => setCompanies([]));
+      .catch(() => { if (!controller.signal.aborted) setCompanies([]); });
+    return () => controller.abort();
   }, [online]);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     const load = async () => {
       setLoading(true);
       setNotice("");
@@ -2429,26 +2457,30 @@ function GeneralSalesScreen({ online }: { online: boolean }) {
           dateTo: applied.to,
         });
         if (applied.company) params.set("company", String(applied.company));
-        const result = await api<GeneralSalesData>(`/api/sankhya/data?${params}`);
-        if (cancelled) return;
+        const result = await api<GeneralSalesData>(`/api/sankhya/data?${params}`,
+          { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]) });
+        if (controller.signal.aborted) return;
         setData(result);
-        localStorage.setItem(cacheKey, JSON.stringify(result));
-      } catch {
-        const cached = JSON.parse(localStorage.getItem(cacheKey) || "null") as GeneralSalesData | null;
-        if (cancelled) return;
+        try { localStorage.setItem(cacheKey, JSON.stringify(result)); } catch { /* Use the successful response. */ }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        let cached: GeneralSalesData | null = null;
+        try { cached = JSON.parse(localStorage.getItem(cacheKey) || "null") as GeneralSalesData | null; } catch { /* Invalid local cache. */ }
         if (cached) {
           setData(cached);
           setNotice("Exibindo o último monitoramento salvo neste aparelho.");
         } else {
           setData(null);
-          setNotice(online ? "Não foi possível carregar o monitoramento geral." : "Conecte-se para carregar este monitoramento pela primeira vez.");
+          setNotice(online
+            ? error instanceof ApiError && error.status === 503 ? error.message : "Não foi possível carregar o monitoramento geral."
+            : "Conecte-se para carregar este monitoramento pela primeira vez.");
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
     void load();
-    return () => { cancelled = true; };
+    return () => controller.abort();
   }, [applied, cacheKey, online]);
 
   const selectPeriod = (from: string, to: string) => {
@@ -2557,15 +2589,19 @@ function GeneralSalesScreen({ online }: { online: boolean }) {
   );
 }
 
-function HomeScreen({ sellerId, sellerName, online, canAnalyzeSellers }: { sellerId: number; sellerName: string; online: boolean; canAnalyzeSellers: boolean }) {
-  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
-  const [dashboardSellers, setDashboardSellers] = useState<DashboardSeller[]>([]);
-  const [selectedSellerId, setSelectedSellerId] = useState(sellerId);
-  const [loading, setLoading] = useState(true);
+type OverviewFilters = { sellerId: number; from: string; to: string };
+function HomeScreen({ sellerName, online, sellers: dashboardSellers, filters, onFiltersChange }: {
+  sellerName: string; online: boolean; sellers: DashboardSeller[]; filters: OverviewFilters; onFiltersChange: (filters: OverviewFilters) => void;
+}) {
+  const [loaded, setLoaded] = useState<{ key: string; data: DashboardData | null } | null>(null);
+  const [loadingKey, setLoadingKey] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [dateFrom, setDateFrom] = useState(() => currentMonthStart());
-  const [dateTo, setDateTo] = useState(() => inputDate(new Date()));
-  const [appliedPeriod, setAppliedPeriod] = useState(() => ({ from: currentMonthStart(), to: inputDate(new Date()) }));
+  const { sellerId: selectedSellerId } = filters;
+  const [dateFrom, setDateFrom] = useState(filters.from);
+  const [dateTo, setDateTo] = useState(filters.to);
+  const appliedPeriod = filters;
+  const setAppliedPeriod = (period: Pick<OverviewFilters, "from" | "to">) => onFiltersChange({ ...period, sellerId: selectedSellerId });
+  const setSelectedSellerId = (id: number) => onFiltersChange({ ...filters, sellerId: id });
   const [detail, setDetail] = useState<DashboardDetailSelection | null>(null);
   const [detailRows, setDetailRows] = useState<ApiRow[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -2575,6 +2611,8 @@ function HomeScreen({ sellerId, sellerName, online, canAnalyzeSellers }: { selle
   const [reportError, setReportError] = useState("");
   const selectedSellerName = dashboardSellers.find((item) => Number(item.CODVEND) === selectedSellerId)?.APELIDO || sellerName;
   const cacheKey = `norte-sul-vendas:dashboard:v3:${selectedSellerId}:${appliedPeriod.from}:${appliedPeriod.to}`;
+  const dashboard = loaded?.key === cacheKey ? loaded.data : null;
+  const loading = loaded?.key !== cacheKey || loadingKey === cacheKey;
   const periodLabel = `${displayPeriodDate(appliedPeriod.from)} a ${displayPeriodDate(appliedPeriod.to)}`;
 
   const selectPeriod = (from: string, to: string) => {
@@ -2582,27 +2620,6 @@ function HomeScreen({ sellerId, sellerName, online, canAnalyzeSellers }: { selle
     setDateTo(to);
     setAppliedPeriod({ from, to });
   };
-
-  useEffect(() => {
-    setSelectedSellerId(sellerId);
-  }, [sellerId]);
-
-  useEffect(() => {
-    if (!online || !canAnalyzeSellers) {
-      setDashboardSellers([]);
-      return;
-    }
-    let cancelled = false;
-    void api<{ rows: DashboardSeller[] }>("/api/sankhya/data?kind=dashboardSellers", { cache: "no-store" })
-      .then((result) => {
-        if (cancelled) return;
-        setDashboardSellers(activeSellers(result.rows).map((item) => ({ CODVEND: Number(item.CODVEND), APELIDO: String(item.APELIDO || `Vendedor ${item.CODVEND}`), ATIVO:'S' })));
-      })
-      .catch(() => {
-        if (!cancelled) setDashboardSellers([]);
-      });
-    return () => { cancelled = true; };
-  }, [online, canAnalyzeSellers]);
 
   const selectCurrentMonth = () => {
     const today = new Date();
@@ -2760,7 +2777,7 @@ function HomeScreen({ sellerId, sellerName, online, canAnalyzeSellers }: { selle
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     const loadDashboard = async () => {
       let cached: DashboardData | null = null;
       try {
@@ -2768,38 +2785,33 @@ function HomeScreen({ sellerId, sellerName, online, canAnalyzeSellers }: { selle
       } catch {
         cached = null;
       }
-      if (cached) {
-        setDashboard(cached);
-        setLoading(false);
-      } else {
-        setLoading(true);
-        setDashboard(null);
-      }
+      setLoaded({ key: cacheKey, data: cached });
+      setLoadingKey(cached ? null : cacheKey);
       setError("");
       try {
         if (!online) throw new Error("OFFLINE");
         const params = new URLSearchParams({ kind: "dashboard", dateFrom: appliedPeriod.from, dateTo: appliedPeriod.to, seller: String(selectedSellerId) });
-        const result = await api<DashboardData>(`/api/sankhya/data?${params}`);
-        if (cancelled) return;
-        setDashboard(result);
-        localStorage.setItem(cacheKey, JSON.stringify(result));
+        const result = await api<DashboardData>(`/api/sankhya/data?${params}`,
+          { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]) });
+        if (controller.signal.aborted) return;
+        setLoaded({ key: cacheKey, data: result });
+        try { localStorage.setItem(cacheKey, JSON.stringify(result)); } catch { /* The online result is still valid. */ }
       } catch {
         try {
-          if (!cancelled && cached) {
-            setDashboard(cached);
+          if (!controller.signal.aborted && cached) {
             setError("Exibindo o último resumo salvo neste aparelho.");
-          } else if (!cancelled) {
+          } else if (!controller.signal.aborted) {
             setError(online ? "Não foi possível carregar o desempenho agora." : "Faça uma carga online para salvar o painel neste aparelho.");
           }
         } catch {
-          if (!cancelled) setError("Não foi possível carregar o desempenho agora.");
+          if (!controller.signal.aborted) setError("Não foi possível carregar o desempenho agora.");
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoadingKey(null);
       }
     };
     void loadDashboard();
-    return () => { cancelled = true; };
+    return () => controller.abort();
   }, [appliedPeriod.from, appliedPeriod.to, cacheKey, online, selectedSellerId]);
 
   useEffect(() => {
@@ -4043,10 +4055,12 @@ function MoreScreen({
       </section>
 
       <button type="button" className="more-communication-item" onClick={onCommunication}>
-        <span className="more-communication-icon"><MessageCircle size={21} aria-hidden="true" /></span>
-        <span>Comunicação</span>
-        {unreadMessages > 0 && <span className="nav-unread-badge" aria-label={`${unreadMessages} mensagens não lidas`}>{unreadMessages}</span>}
-        <ChevronRight size={18} aria-hidden="true" />
+        <span className="load-card-icon"><MessageCircle size={25} aria-hidden="true" /></span>
+        <span className="more-communication-title">Comunicação</span>
+        <span className="more-communication-end">
+          {unreadMessages > 0 && <span className="nav-unread-badge" aria-label={`${unreadMessages} mensagens não lidas`}>{unreadMessages}</span>}
+          <ChevronRight size={18} aria-hidden="true" />
+        </span>
       </button>
 
       <section className="load-card">

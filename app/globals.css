@@ -380,7 +380,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .mobile-fab { display: none; }
 
 /* dashboard */
-.dashboard-header-actions { display: flex; align-items: center; gap: 10px; }
+.dashboard-header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; }
 .dashboard-report-button { min-height: 40px; padding: 0 15px; white-space: nowrap; }
 .dashboard-mobile-actions { display: flex; align-items: center; gap: 8px; }
 .dashboard-report-mobile { color: var(--green); }
@@ -1358,15 +1358,14 @@ textarea:focus { border-color: var(--green); }
 .seller-profile-card small { color: var(--green); font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .11em; }
 .seller-profile-card h2 { margin: 4px 0 3px; font-size: 21px; }
 .seller-profile-card p { margin: 0; color: var(--muted); font-size: 11px; }
-.more-communication-item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: #fff; color: var(--ink); font-size: 14px; font-weight: 750; text-align: left; cursor: pointer; }
-.more-communication-item:hover { border-color: #b8d6c7; }
-.more-communication-icon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; background: var(--green-soft); color: var(--green); }
-.more-communication-item > span:nth-child(2) { flex: 1; }
-.more-communication-item > svg { color: var(--muted); }
-.load-card, .install-card, .restore-card {
+.load-card, .install-card, .restore-card, .more-communication-item {
   margin-top: 18px; padding: 24px; display: grid; grid-template-columns: auto 1fr auto; gap: 17px; align-items: center;
   border: 1px solid #bcdccc; border-radius: 18px; background: white; box-shadow: var(--shadow);
 }
+.more-communication-item { width: 100%; grid-template-columns: auto minmax(0, 1fr) auto; text-align: left; cursor: pointer; }
+.more-communication-item:hover { background: #f8fcfa; border-color: #9fcbb2; }
+.more-communication-title { font-size: 22px; overflow-wrap: anywhere; }
+.more-communication-end { display: flex; align-items: center; gap: 10px; color: var(--green); }
 .install-card.warning { border-color: #efd2a7; background: #fffaf2; }
 .load-card-icon { width: 54px; height: 54px; display: grid; place-items: center; border-radius: 15px; background: var(--green-soft); color: var(--green); }
 .load-card h2, .install-card h2, .restore-card h2 { margin: 5px 0 5px; font-size: 22px; }
@@ -1664,6 +1663,8 @@ textarea:focus { border-color: var(--green); }
   .seller-profile-card { grid-template-columns: auto 1fr; padding: 17px; }
   .seller-profile-card > .connection-badge { grid-column: 1 / -1; }
   .load-card, .install-card, .restore-card { grid-template-columns: auto 1fr; padding: 18px 16px; }
+  .more-communication-item { padding: 18px 16px; gap: 12px; }
+  .more-communication-title { font-size: 17px; }
   .load-button { grid-column: 1 / -1; width: 100%; }
   .draft-restore-backdrop { padding: 0; align-items: end; }
   .draft-restore-modal { width: 100%; max-height: 90vh; padding: 22px 15px calc(18px + env(safe-area-inset-bottom, 0px)); border-radius: 22px 22px 0 0; }
@@ -1976,6 +1977,107 @@ textarea:focus { border-color: var(--green); }
   .orders-page .metric > span { display: none; }
   .orders-page .metric small { font-size: 10px; line-height: 1.25; }
   .orders-page .metric strong { font-size: 13px; overflow-wrap: anywhere; }
+}
+
+.dashboard-loading, .ui-loading, .empty-state:has(> .spin) { position: relative; }
+:is(.dashboard-loading, .ui-loading, .empty-state:has(> .spin))::before,
+:is(.dashboard-loading, .ui-loading, .empty-state:has(> .spin))::after {
+  content: "";
+  position: absolute;
+  left: calc(50% - 48px);
+  bottom: 12px;
+  height: 3px;
+  border-radius: 999px;
+  pointer-events: none;
+}
+:is(.dashboard-loading, .ui-loading, .empty-state:has(> .spin))::before { width: 96px; background: #dcece3; }
+:is(.dashboard-loading, .ui-loading, .empty-state:has(> .spin))::after { width: 30px; background: var(--green); }
+
+/* Only animate the incoming tab; keep fixed controls and the live page in place. */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --motion-ease-out: cubic-bezier(.2, .65, .3, 1);
+    --motion-quick: 140ms;
+  }
+
+  .goal-tab-content:not([hidden]) {
+    animation: ui-screen-in 320ms var(--motion-ease-out);
+  }
+
+  .client-picker-city-panel:not([hidden]) {
+    animation: ui-enter 180ms var(--motion-ease-out);
+  }
+
+  .order-actions-list:popover-open,
+  :is(.client-details-panel, .duplicate-order-panel)[open] {
+    animation: ui-fade var(--motion-quick) var(--motion-ease-out);
+  }
+
+  :is(.mobile-nav, .desktop-sidebar nav, .goals-tabs, .client-detail-tabs, .filter-chips, .order-phase-nav) button {
+    transition: color var(--motion-quick) ease-out, background-color var(--motion-quick) ease-out,
+      border-color var(--motion-quick) ease-out;
+  }
+
+  :is(.mobile-nav, .desktop-sidebar nav) button svg,
+  :is(.primary, .secondary, .icon-button, .mobile-fab, .draft-menu-trigger, .order-actions-list button, .more-communication-item) {
+    transition: scale 110ms var(--motion-ease-out);
+  }
+
+  :is(.mobile-nav, .desktop-sidebar nav) button:active svg,
+  :is(.primary, .secondary, .icon-button, .mobile-fab, .draft-menu-trigger, .order-actions-list button, .more-communication-item):not(:disabled):active {
+    scale: .97;
+  }
+
+  :is(.dashboard-loading, .ui-loading, .empty-state:has(> .spin))::after {
+    animation: ui-loading-sweep 950ms ease-in-out infinite alternate;
+  }
+
+  :is(.general-donut, .goal-chart-series, .goal-donut) {
+    animation: ui-chart-fade 420ms var(--motion-ease-out);
+  }
+
+  .goal-chart-line {
+    stroke-dasharray: 1;
+    animation: ui-chart-line 520ms var(--motion-ease-out);
+  }
+
+  :is(.sales-bar-item i, .goal-chart-column) {
+    transform-box: fill-box;
+    transform-origin: center bottom;
+    animation: ui-chart-columns 460ms var(--motion-ease-out);
+  }
+  .goal-chart-column.negative { transform-origin: center top; }
+
+  .goal-bar-row :is(.goal-bar-actual, .goal-bar-target) {
+    transform-origin: left center;
+    animation: ui-chart-bars 460ms var(--motion-ease-out);
+  }
+}
+
+@keyframes ui-screen-in {
+  from { opacity: .25; }
+}
+@keyframes ui-enter {
+  from { opacity: .7; translate: 0 3px; }
+}
+@keyframes ui-fade {
+  from { opacity: .78; }
+}
+@keyframes ui-chart-fade {
+  from { opacity: .3; }
+}
+@keyframes ui-loading-sweep {
+  to { translate: 66px 0; }
+}
+@keyframes ui-chart-line {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes ui-chart-columns {
+  from { opacity: .45; scale: 1 .15; }
+}
+@keyframes ui-chart-bars {
+  from { opacity: .45; scale: .15 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {

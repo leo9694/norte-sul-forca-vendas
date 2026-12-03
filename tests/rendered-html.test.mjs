@@ -343,7 +343,9 @@ test("moves mobile communication into More while keeping the unread indicator", 
   assert.doesNotMatch(nav, /onCommunication|<span>Comunicação<\/span>/);
   assert.match(nav, /onClick=\{onMore\}[\s\S]*nav-unread-badge[\s\S]*<span>Mais<\/span>/);
   assert.match(source, /<MoreScreen\b[^>]*onCommunication=\{openCommunication\}[^>]*unreadMessages=\{unreadMessages\}/);
-  assert.match(source, /className="more-communication-item" onClick=\{onCommunication\}[\s\S]*?<span>Comunicação<\/span>[\s\S]*?nav-unread-badge/);
+  assert.match(source, /className="more-communication-item" onClick=\{onCommunication\}[\s\S]*?className="load-card-icon"[\s\S]*?<span className="more-communication-title">Comunicação<\/span>[\s\S]*?nav-unread-badge/);
+  const css = await readFile(path.join(projectRoot, "app", "globals.css"), "utf8");
+  assert.match(css, /\.load-card, \.install-card, \.restore-card, \.more-communication-item \{/);
 });
 
 test("provides authenticated shared communication between Sankhya users", async () => {

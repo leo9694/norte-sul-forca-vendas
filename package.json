@@ -22,6 +22,7 @@
     "jspdf": "^4.2.1",
     "lucide-react": "^1.27.0",
     "magic-string": "0.30.21",
+    "motion": "14.14.0",
     "next": "16.2.6",
     "react": "19.2.6",
     "react-dom": "19.2.6",

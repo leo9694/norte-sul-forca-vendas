@@ -1,4 +1,5 @@
-import { canAnalyzeOtherSellers, executeQuery, requireSession } from "../../_lib/sankhya";
+import { canAnalyzeOtherSellers, executeQuery as executeSankhyaQuery, requireSession } from "../../_lib/sankhya";
+import { isConcurrentSankhyaRead, queueSankhyaRead } from "../../_lib/sankhya-read-queue";
 import { priceInheritanceCtes } from "../../_lib/price-inheritance";
 import { invoiceTotalsSql, linkedInvoiceQuery, orderBillingFields } from '../../_lib/order-status';
 
@@ -20,6 +21,7 @@ const safeDate = (value: string | null) => {
 
 const DASHBOARD_CACHE_TTL_MS = 90 * 1000;
 const dashboardResponseCache = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
+const queuedReadKinds = new Set(["orders", "dashboard", "dashboardSellers", "generalSales", "generalSalesCompanies"]);
 
 export async function GET(request: Request) {
   try {
@@ -27,19 +29,24 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const kind = url.searchParams.get("kind");
     const search = safeSearch(url.searchParams.get("q"));
+    const executeQuery: typeof executeSankhyaQuery = kind && queuedReadKinds.has(kind)
+      ? (activeSession, sql) => queueSankhyaRead(activeSession.jsessionid, request.signal, () =>
+        executeSankhyaQuery(activeSession, sql, AbortSignal.any([request.signal, AbortSignal.timeout(60_000)])))
+      : executeSankhyaQuery;
 
     if (kind === "generalSalesCompanies" || kind === "generalSales") {
-      if (!(await canAnalyzeOtherSellers(session))) {
+      if (!(await canAnalyzeOtherSellers(session, executeQuery))) {
         return Response.json({ error: "Você não possui permissão para visualizar as vendas gerais." }, { status: 403 });
       }
 
       if (kind === "generalSalesCompanies") {
         const rows = await executeQuery(session, `
-          SELECT DISTINCT E.CODEMP, E.NOMEFANTASIA
+          SELECT E.CODEMP, E.NOMEFANTASIA
             FROM TSIEMP E
-            JOIN TGFCAB C ON C.CODEMP = E.CODEMP
-           WHERE C.CODTIPOPER IN (35, 10)
-             AND C.TIPMOV = 'V'
+           WHERE EXISTS (
+             SELECT 1 FROM TGFCAB C
+              WHERE C.CODEMP = E.CODEMP AND C.CODTIPOPER IN (35, 10) AND C.TIPMOV = 'V'
+           )
            ORDER BY E.CODEMP
         `);
         return Response.json({ rows });
@@ -154,7 +161,7 @@ export async function GET(request: Request) {
     }
 
     if (kind === "dashboardSellers") {
-      if (!(await canAnalyzeOtherSellers(session))) {
+      if (!(await canAnalyzeOtherSellers(session, executeQuery))) {
         return Response.json({ error: "Você não possui permissão para analisar outros vendedores." }, { status: 403 });
       }
       const rows = await executeQuery(session, `
@@ -189,7 +196,7 @@ export async function GET(request: Request) {
     if (kind && sellerScopedDashboardKinds.has(kind)) {
       const requestedSellerId = numeric(url.searchParams.get("seller"));
       if (requestedSellerId && requestedSellerId !== session.sellerId) {
-        if (!(await canAnalyzeOtherSellers(session))) {
+        if (!(await canAnalyzeOtherSellers(session, executeQuery))) {
           return Response.json({ error: "Você não possui permissão para analisar este vendedor." }, { status: 403 });
         }
         const sellerRows = await executeQuery(session, `
@@ -950,6 +957,9 @@ export async function GET(request: Request) {
 
     return Response.json({ error: "Consulta inválida." }, { status: 400 });
   } catch (error) {
+    if (isConcurrentSankhyaRead(error)) {
+      return Response.json({ error: "O Sankhya está ocupado. Aguarde um instante e tente novamente." }, { status: 503 });
+    }
     const message = error instanceof Error ? error.message : "Falha na consulta.";
     return Response.json(
       { error: message === "AUTH_REQUIRED" ? "Sessão expirada." : message },

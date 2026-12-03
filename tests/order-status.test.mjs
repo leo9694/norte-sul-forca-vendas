@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { isOrderBilled, canDownloadOrderNfe, canDownloadOrderBoleto, orderConferenceLabel } from '../app/order-status.ts';
 import { invoiceCondition, invoiceTotalsSql, linkedInvoiceQuery, orderBillingFields } from '../app/api/_lib/order-status.ts';
 import { normalizeOrderDocuments, publicDocumentError } from '../app/api/_lib/order-documents.js';
+import { isConcurrentSankhyaRead, queueSankhyaRead } from '../app/api/_lib/sankhya-read-queue.ts';
 
 test('source order release and legacy offline flags alone never imply confirmed billing', () => {
   for (const row of [{ STATUSNOTA: 'L', FATURADO: 'N' }, { STATUSNOTA: 'L', FATURADO: 'S' }, { FATURADO: 'S', STATUS_FATURAMENTO: 'A' }]) {
@@ -51,7 +52,7 @@ test('online date filters use confirmed invoice dates but retain negotiation dat
   const js = ts.transpileModule(dataSource.replace(/^import[^\n]+\n/gm, ''), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/export /g, '');
   const queries = [];
   const bindings = { requireSession: async () => ({ sellerId: 123 }), canAnalyzeOtherSellers: async () => false,
-    executeQuery: async (_session, sql) => { queries.push(sql); return sql.includes('BONUS_VALUE') ? [{ SALES_VALUE: 350, BONUS_VALUE: 10 }] : []; }, priceInheritanceCtes: () => '', invoiceTotalsSql, linkedInvoiceQuery, orderBillingFields };
+    executeSankhyaQuery: async (_session, sql) => { queries.push(sql); return sql.includes('BONUS_VALUE') ? [{ SALES_VALUE: 350, BONUS_VALUE: 10 }] : []; }, priceInheritanceCtes: () => '', invoiceTotalsSql, linkedInvoiceQuery, orderBillingFields, isConcurrentSankhyaRead, queueSankhyaRead };
   const GET = new Function(...Object.keys(bindings), js + ';return GET;')(...Object.values(bindings));
   const response = await GET(new Request('http://local?kind=orders&dateFrom=2026-10-01&dateTo=2026-10-31'));
   assert.equal(response.status, 200);
@@ -72,6 +73,31 @@ test('online date filters use confirmed invoice dates but retain negotiation dat
     assert.match(sql, /C.STATUSNOTA = 'L'/);
     assert.doesNotMatch(sql, /C.CODTIPOPER = [56]\b/);
   }
+});
+
+test('overlapping dashboard and company requests share one ERP read at a time and recover from contention', async () => {
+  const js = ts.transpileModule(dataSource.replace(/^import[^\n]+\n/gm, ''), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/export /g, '');
+  let running = 0, peak = 0, rejected = 0;
+  const session = { sellerId: 123, jsessionid: 'fixture' };
+  const executeSankhyaQuery = async (_session, sql) => {
+    peak = Math.max(peak, ++running);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 1));
+      if (!rejected++) throw new Error("O serviço foi cancelado por situação de concorrência. Essa mesma sessão HTTP fez a requisição duas vezes simultaneamente.");
+      if (sql.includes('BONUS_VALUE')) return [{ SALES_VALUE: 350 }];
+      if (sql.includes('SELECT E.CODEMP, E.NOMEFANTASIA')) return [{ CODEMP: 7, NOMEFANTASIA: 'Empresa teste' }];
+      return [];
+    } finally { running--; }
+  };
+  const bindings = { requireSession: async () => session, canAnalyzeOtherSellers: async (s, query) => { await query(s, 'SELECT 1 FROM DUAL'); return true; },
+    executeSankhyaQuery, queueSankhyaRead, isConcurrentSankhyaRead };
+  const GET = new Function(...Object.keys(bindings), js + ';return GET;')(...Object.values(bindings));
+  const [data, companies] = await Promise.all(['generalSales','generalSalesCompanies'].map(kind => GET(new Request('http://local/?kind=' + kind))));
+  assert.equal(data.status, 200);
+  assert.equal(companies.status, 200);
+  assert.equal(peak, 1);
+  assert.equal((await data.json()).summary.SALES_VALUE, 350);
+  assert.equal((await companies.json()).rows[0].CODEMP, 7);
 });
 
 const documentSource = await readFile(new URL('../app/api/sankhya/order-documents/route.ts', import.meta.url), 'utf8');

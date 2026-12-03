@@ -326,8 +326,8 @@ function supervisorSellerType(value: unknown) {
   return type === "s" || type === "supervisor";
 }
 
-export async function canAnalyzeOtherSellers(session: SankhyaSession) {
-  const rows = await executeQuery(session, `
+export async function canAnalyzeOtherSellers(session: SankhyaSession, query = executeQuery) {
+  const rows = await query(session, `
     SELECT G.NOMEGRUPO, V.TIPVEND
       FROM TSIUSU U
       LEFT JOIN TSIGRU G ON G.CODGRUPO = U.CODGRUPO

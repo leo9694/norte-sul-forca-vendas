@@ -296,8 +296,8 @@ test('individual performance opens automatically with independent brand and grou
   assert.match(html,/Hydrogood: meta R\$ 300,00, realizado R\$ 0,00/);assert.match(html,/Fertilizantes: meta R\$ 400,00, realizado R\$ 0,00/);
   assert.doesNotMatch(html,/<button class="goal-bar-row"|Clique para filtrar|Outra marca|<h3>Regional<\/h3>/);
 });
-test('navigation stays before Comunicação, with responsive matrix and compact grids',async()=>{
-  const source=await readFile(new URL('../app/sales-app.tsx',import.meta.url),'utf8');for(const name of ['DesktopSidebar','MobileNav']){const start=source.indexOf(`function ${name}`),end=source.indexOf('\nfunction ',start+1),section=source.slice(start,end===-1?undefined:end);assert.ok(section.indexOf('onClick={onGoals}')<section.indexOf('onClick={onCommunication}'));}
+test('Metas stays before Comunicação on desktop and Mais on mobile, with responsive grids',async()=>{
+  const source=await readFile(new URL('../app/sales-app.tsx',import.meta.url),'utf8');for(const [name,next] of [['DesktopSidebar','onCommunication'],['MobileNav','onMore']]){const start=source.indexOf(`function ${name}`),end=source.indexOf('\nfunction ',start+1),section=source.slice(start,end===-1?undefined:end),goals=section.indexOf('onClick={onGoals}');assert.ok(goals>=0&&goals<section.indexOf(`onClick={${next}}`));}
   const css=await readFile(new URL('../app/globals.css',import.meta.url),'utf8');assert.match(css,/\.goals-table-scroll \{ overflow:auto/);assert.match(css,/@media\(max-width:600px\)/);assert.match(css,/\.goals-page \[hidden\]/);
 });
 
