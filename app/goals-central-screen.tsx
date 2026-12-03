@@ -4,7 +4,7 @@ import { Target, RefreshCw, Download, X, Settings, ChevronRight } from 'lucide-r
 import { currentGoalMonth } from './goals-model';
 import { campaignFacts, campaignMatches, emptyGoalFilters, goalMetrics, goalTypes, monthPeriod, performanceLabels, shiftMonth, summarizeGoals, validGoalDate, previousGoalPeriod,
   type CentralData, type GoalCampaign, type GoalFact, type GoalFilters, type GoalSettings, type GoalType } from './goals-central-model';
-import { downloadGoalsExcel, downloadGoalsPdf } from './goals-export';
+import { downloadGoalsExcel, openGoalsPdf } from './goals-export';
 import { GoalCharts, buildGoalReport } from './goals-charts';
 import { GoalManagement } from './goals-management';
 const money=(v:number|null)=>v===null?'—':v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
@@ -115,7 +115,7 @@ export function GoalsScreen({online,onNotice}:{online:boolean;onNotice:(message:
   const rows=[...(summary?.rows||[])].sort((a,b)=>Number(b[sort as keyof typeof b]||0)-Number(a[sort as keyof typeof a]||0));
   const reportNeedsHistory=report==='month'||report==='year';
   const reportData=()=>buildGoalReport(data!,summary!,rows,report,start,end);
-  const exportReport=async(pdf=false)=>{if(reportNeedsHistory&&!historyReady){requestHistory();return;}try{const r=reportData();if(pdf)await downloadGoalsPdf(`Metas · ${month}`,r.headers,r.rows.map(row=>row.map(v=>typeof v==='number'?v.toLocaleString('pt-BR',{maximumFractionDigits:2}):v)));else downloadGoalsExcel([r.headers,...r.rows],`metas-${month}`);}catch{onNotice('Não foi possível gerar o arquivo.');}};
+  const exportReport=async(pdf=false)=>{if(reportNeedsHistory&&!historyReady){requestHistory();return;}try{const r=reportData();if(pdf)await openGoalsPdf(`Metas · ${month}`,r.headers,r.rows.map(row=>row.map(v=>typeof v==='number'?v.toLocaleString('pt-BR',{maximumFractionDigits:2}):v)));else downloadGoalsExcel([r.headers,...r.rows],`metas-${month}`);}catch(error){onNotice(error instanceof Error ? error.message : 'Não foi possível abrir o arquivo.');}};
   return <div className="page goals-page">
     <div className="section-heading goals-heading"><div><h1>{data&&!data.canViewAll?'Minhas metas':'Metas'}</h1></div><div className="goals-toolbar"><label>Período<input aria-label="Mês das metas" type="month" min="2002-01" max="2099-12" value={month} disabled={busy} onChange={e=>{if(e.target.value){setError('');setCustomPeriod(null);setMonth(e.target.value);}}}/></label><button className="secondary" disabled={busy||loading||analyticsBusy||!online||(!!data&&!metadataReady&&!error)} onClick={refresh}><RefreshCw size={15}/> Atualizar</button>{data?.canConfigure&&<button className="icon-button" aria-label="Configurar apuração" onClick={()=>setConfiguring(true)}><Settings size={19}/></button>}</div></div>
     {(!online||error||analyticsError)&&<div className="global-error" role="alert">{!online?'Conecte-se para consultar as metas atualizadas.':error||analyticsError}</div>}{loading&&<div className="empty-state">Carregando metas…</div>}

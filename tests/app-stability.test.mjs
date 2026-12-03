@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { applyPromotions } from '../app/promotional-prices.ts';
 const source=await readFile(new URL('../app/sales-app.tsx',import.meta.url),'utf8');
 const ast=ts.createSourceFile('sales-app.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
@@ -73,6 +75,23 @@ test('seller changes persist the order scope and returning reloads the same sell
   reload();assert.deepEqual(calls,[['2026-10-01','2026-10-31',8],['2026-10-01','2026-10-31',8]]);
 });
 
+test('create order from client details preserves the customer and seller and blocks delegated offline orders',()=>{
+  const chosen={CODPARC:23,NOMEPARC:'Cliente'}, events=[], connection={onLine:true};
+  const open=local('openOrderForClient',{
+    sellerId:7,navigator:connection,DELEGATED_ORDER_OFFLINE:'Conecte-se para criar este pedido.',
+    setToast:value=>events.push(['notice',value]),setPreparedDuplicate:value=>events.push(['duplicate',value]),
+    setActiveDraft:value=>events.push(['draft',value]),setStartingPartner:value=>events.push(['client',value]),
+    setOrderSellerId:value=>events.push(['seller',value]),setOrderSellerName:value=>events.push(['sellerName',value]),
+    pushHistoryView:value=>events.push(['history',value]),setScreen:value=>events.push(['screen',value]),
+  });
+  open(chosen,8,'Vendedor 8');
+  assert.deepEqual(events,[['duplicate',null],['draft',null],['client',chosen],['seller',8],['sellerName','Vendedor 8'],['history','new'],['screen','new']]);
+  events.length=0;connection.onLine=false;open(chosen,8,'Vendedor 8');
+  assert.deepEqual(events,[['notice','Conecte-se para criar este pedido.']]);
+  events.length=0;open(chosen,7,'Vendedor 7');
+  assert.deepEqual(events.at(-1),['screen','new']);
+});
+
 test('seller directory survives transient errors and disconnects but is cleared when access is denied',async()=>{
   const effect=app.body.statements.find(n=>ts.isExpressionStatement(n)&&n.getText(ast).includes('const permissionKey'));
   assert.doesNotMatch(effect.expression.arguments[1].getText(ast),/screen/);
@@ -123,6 +142,42 @@ test('only one complete load runs at a time and its late result cannot reopen a 
   const first=load();assert.equal(await load(),null);assert.equal(calls,1);
   epoch.current++;request.resolve({clients:[],products:[]});await first;
   assert.deepEqual(events,[]);
+});
+
+test('every active load takes over the app shell even when there is a previous load',()=>{
+  const firstLoad=app.body.statements.find(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(ast)==='firstLoad'));
+  const loadingScreen=app.body.statements.find(n=>ts.isIfStatement(n)&&n.getText(ast).includes('first-load-screen'));
+  const code=ts.transpileModule(`function Screen(){${firstLoad.getText(ast)}${loadingScreen.getText(ast)}return <div>App</div>;}`,{
+    compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.React},
+  }).outputText;
+  const icon=()=>null;
+  const render=(syncing,loadError='',offlineData={seller:{sellerId:8}})=>{
+    const Screen=new Function('React','syncing','loadError','offlineData','sellerId','BrandMark','Database','loadStage','online',code+';return Screen;')(
+      React,syncing,loadError,offlineData,8,icon,icon,'Salvando os dados',true);
+    return renderToStaticMarkup(React.createElement(Screen));
+  };
+  const updating=render(true);
+  assert.match(updating,/Atualizando seu aplicativo[\s\S]*Salvando os dados/);
+  assert.doesNotMatch(updating,/<div>App<\/div>/);
+  assert.match(render(true,'',null),/Preparando seu aplicativo/);
+  assert.match(render(false,'Erro na consulta',null),/Erro na consulta[\s\S]*Tentar novamente/);
+  assert.equal(render(false,'Erro na consulta'),'<div>App</div>');
+  assert.equal(render(false),'<div>App</div>');
+});
+
+test('load remains active until the offline snapshot has finished saving',async()=>{
+  const save=deferred(),events=[];
+  const load=local('makeLoad',{
+    loadInFlightRef:{current:false},loadAbortRef:{current:null},sessionEpochRef:{current:0},ordersRequestRef:{current:0},navigator:{onLine:true},
+    api:async()=>({clients:[],products:[]}),saveOfflineSnapshot:()=>save.promise,applySnapshot:()=>events.push('applied'),
+    localStorage:{setItem(){}},OFFLINE_SESSION_KEY:'fixture',setSyncing:value=>events.push(value),setLoadError:()=>{},setLoadStage:()=>{},setToast:()=>{},
+  });
+  const running=load(false);
+  await Promise.resolve();
+  assert.deepEqual(events,[true]);
+  save.resolve();
+  await running;
+  assert.deepEqual(events,[true,'applied',false]);
 });
 
 test('manual load only reloads after saving and only when still on the load screen',async()=>{

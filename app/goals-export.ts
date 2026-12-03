@@ -1,4 +1,5 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
+import { openPdfTab, PDF_POPUP_ERROR } from './pdf-preview';
 const escapeXml=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]!));
 function column(index:number){let name='';for(let n=index+1;n>0;n=Math.floor((n-1)/26))name=String.fromCharCode(65+(n-1)%26)+name;return name;}
 export function goalsWorkbook(rows:(string|number)[][]){
@@ -19,9 +20,13 @@ export function readGoalsWorkbook(bytes:Uint8Array):string[][]{
   return rows.map(row=>{const result:string[]=[];for(const c of Array.from(row.getElementsByTagName('c'))){const address=c.getAttribute('r')||'',letters=address.match(/^[A-Z]+/)?.[0]||'A';let index=0;for(const l of letters)index=index*26+l.charCodeAt(0)-64;index--;if(index>100)throw Error('Máximo de 100 colunas.');const value=c.getElementsByTagName('v')[0]?.textContent||'';result[index]=c.getAttribute('t')==='s'?(strings[Number(value)]||''):c.getAttribute('t')==='inlineStr'?Array.from(c.getElementsByTagName('t')).map(n=>n.textContent||'').join(''):value;}return result;});
 }
 export function downloadGoalsExcel(rows:(string|number)[][],name:string){const bytes=goalsWorkbook(rows),url=URL.createObjectURL(new Blob([bytes as BlobPart],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));const link=document.createElement('a');link.href=url;link.download=name+'.xlsx';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-export async function downloadGoalsPdf(title:string,headers:string[],rows:(string|number)[][]){
-  const {jsPDF}=await import('jspdf'),pdf=new jsPDF({orientation:'landscape'});let y=18;const width=277/headers.length;
-  const heading=()=>{pdf.setFontSize(14);pdf.text(title,10,12);pdf.setFontSize(8);headers.forEach((h,i)=>pdf.text(pdf.splitTextToSize(h,width-3),10+i*width,22));y=32;};heading();
-  for(const row of rows){if(y>185){pdf.addPage();heading();}let height=10;const lines=row.map(v=>pdf.splitTextToSize(String(v),width-3));for(const line of lines)height=Math.max(height,line.length*4+3);if(y+height>200){pdf.addPage();heading();}lines.forEach((line,i)=>pdf.text(line,10+i*width,y));pdf.setDrawColor(220);pdf.line(10,y+height-5,287,y+height-5);y+=height;}
-  pdf.save('metas.pdf');
+export async function openGoalsPdf(title:string,headers:string[],rows:(string|number)[][]){
+  const tab=openPdfTab();
+  if(!tab)throw Error(PDF_POPUP_ERROR);
+  try{
+    const {jsPDF}=await import('jspdf'),pdf=new jsPDF({orientation:'landscape'});let y=18;const width=277/headers.length;
+    const heading=()=>{pdf.setFontSize(14);pdf.text(title,10,12);pdf.setFontSize(8);headers.forEach((h,i)=>pdf.text(pdf.splitTextToSize(h,width-3),10+i*width,22));y=32;};heading();
+    for(const row of rows){if(y>185){pdf.addPage();heading();}let height=10;const lines=row.map(v=>pdf.splitTextToSize(String(v),width-3));for(const line of lines)height=Math.max(height,line.length*4+3);if(y+height>200){pdf.addPage();heading();}lines.forEach((line,i)=>pdf.text(line,10+i*width,y));pdf.setDrawColor(220);pdf.line(10,y+height-5,287,y+height-5);y+=height;}
+    tab.show(pdf.output('blob'));
+  }catch(error){tab.close();throw error;}
 }

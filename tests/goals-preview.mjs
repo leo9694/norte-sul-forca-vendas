@@ -10,6 +10,7 @@ import * as model from '../app/goals-central-model.ts';
 import * as legacy from '../app/goals-model.ts';
 import * as registration from '../app/goals-registration.ts';
 import * as fflate from 'fflate';
+import * as pdfPreview from '../app/pdf-preview.ts';
 async function compile(file,modules){const source=await readFile(new URL(file,import.meta.url),'utf8'),code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,exports={};new Function('require','exports',code)(id=>{if(!(id in modules))throw Error(id);return modules[id];},exports);return exports;}
 const sellers=Array.from({length:6},(_,i)=>({id:i+1,name:`Representante ${String(i+1).padStart(2,'0')}`,active:true,company:1,region:i<3?'Mato Grosso':'Paraná',regionId:i<3?1:2,supervisorId:i<3?1:4}));
 const base={id:'general',description:'Faturamento de novembro',type:'general',companies:[1,6,8],start:'2026-11-01',end:'2026-11-30',brand:'',group:0,status:'active',notes:'',version:1,assignments:sellers.slice(0,5).map(s=>({sellerId:s.id,targetCents:1000000})),createdBy:7,createdName:'Gestor de teste',createdAt:1794000000000,updatedAt:1794000000000,editable:true};
@@ -18,12 +19,14 @@ const facts=sellers.flatMap((s,i)=>Array.from({length:24},(_,day)=>({date:`2026-
 data.campaigns.push({...base,id:'scheduled',status:'scheduled',assignments:[{sellerId:6,targetCents:2000000}]});
 facts.push(...sellers.flatMap((s,i)=>Array.from({length:6},(_,m)=>({date:`2026-${String(m+5).padStart(2,'0')}-15`,sellerId:s.id,company:1,brand:'Feltrin',group:100,state:'MT',actual:30000+m*2500+i*1500,wallet:0}))));
 const common={'react':React,'react/jsx-runtime':jsx,'lucide-react':icons,'./goals-central-model':model,'./goals-model':legacy,'./goals-registration':registration};
-const charts=await compile('../app/goals-charts.tsx',common),exp=await compile('../app/goals-export.ts',{'fflate':fflate}),management=await compile('../app/goals-management.tsx',{...common,'./goals-export':exp,'./goals-charts':charts});
+const charts=await compile('../app/goals-charts.tsx',common),exp=await compile('../app/goals-export.ts',{'fflate':fflate,'./pdf-preview':pdfPreview}),management=await compile('../app/goals-management.tsx',{...common,'./goals-export':exp,'./goals-charts':charts});
 const css=await readFile(new URL('../app/globals.css',import.meta.url),'utf8');
 const exportSource=await readFile(new URL('../app/goals-export.ts',import.meta.url),'utf8'),browserExports=ts.transpileModule(exportSource,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText.replace("from 'fflate'","from '/fflate.js'");
+const browserPdfPreview=ts.transpileModule(await readFile(new URL('../app/pdf-preview.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
 const server=createServer(async(req,res)=>{
   if(req.url==='/fflate.js'){res.setHeader('Content-Type','text/javascript');res.end(await readFile(new URL('../node_modules/fflate/esm/browser.js',import.meta.url)));return;}
   if(req.url==='/exports.js'){res.setHeader('Content-Type','text/javascript');res.end(browserExports);return;}
+  if(req.url==='/pdf-preview'){res.setHeader('Content-Type','text/javascript');res.end(browserPdfPreview);return;}
   const url=new URL(req.url,'http://localhost'),seller=url.pathname==='/seller',manage=url.pathname==='/manage';
   if(url.pathname==='/mobile'){res.setHeader('Content-Type','text/html');res.end('<iframe style="width:390px;height:740px;border:1px solid #ccc" src="'+(url.searchParams.has('register')?'/register':'/seller')+'"></iframe>');return;}
   const payload=seller?{...data,canViewAll:false,canManage:false,canConfigure:false,catalog:{...data.catalog,sellers:[sellers[0]]},campaigns:data.campaigns.map(c=>({...c,assignments:[c.assignments[0]]}))}:data;

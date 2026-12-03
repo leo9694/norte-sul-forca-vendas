@@ -167,6 +167,6 @@ test('SQLite migration is non-destructive, batch is atomic, overlap/concurrency/
   const db=new DatabaseSync(process.env.MONTHLY_GOALS_DATABASE_PATH);assert.equal(db.prepare('SELECT COUNT(*) N FROM monthly_goal_history').get().N,1);db.close();
 });
 test('Excel export is a real XLSX and keeps formula-like labels inert',async()=>{
-  const lib=await loadModule('../app/goals-export.ts',{'fflate':await import('fflate')}),files=unzipSync(lib.goalsWorkbook([['CODVEND','Vendedor','Meta'],[4,'=1+1',1234.56],[8,'Nome & texto',0]])),sheet=strFromU8(files['xl/worksheets/sheet1.xml']);
+  const lib=await loadModule('../app/goals-export.ts',{'fflate':await import('fflate'),'./pdf-preview':await import('../app/pdf-preview.ts')}),files=unzipSync(lib.goalsWorkbook([['CODVEND','Vendedor','Meta'],[4,'=1+1',1234.56],[8,'Nome & texto',0]])),sheet=strFromU8(files['xl/worksheets/sheet1.xml']);
   assert.ok(files['[Content_Types].xml']);assert.match(sheet,/t="inlineStr"/);assert.match(sheet,/<t xml:space="preserve">=1\+1<\/t>/);assert.doesNotMatch(sheet,/<f>/);assert.match(sheet,/<v>1234.56<\/v>/);assert.match(sheet,/Nome &amp; texto/);
 });

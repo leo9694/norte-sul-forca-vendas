@@ -27,6 +27,7 @@ import {
   LockKeyhole,
   LogOut,
   Mail,
+  MapPin,
   Menu,
   MessageCircle,
   MoreVertical,
@@ -50,7 +51,7 @@ import {
   Wifi,
   X,
 } from "lucide-react";
-import { FormEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readDraftRecords, writeDraftRecord } from "./draft-journal";
 import { createDraftBackupSync } from "./draft-backup-sync";
 import { refreshDraftPrices } from "./draft-prices";
@@ -67,6 +68,7 @@ import { draftBackupContent, draftBackupIdentity, groupDraftBackups } from './dr
 import { canDownloadOrderBoleto, canDownloadOrderNfe, isOrderBilled, orderConferenceLabel } from './order-status';
 import { loadedOrderCatalog } from './order-catalog';
 import { APP_REFRESH_PARAM, checkForAppUpdate } from './app-refresh';
+import { openPdfTab, PDF_POPUP_ERROR } from './pdf-preview';
 import {
   getOfflineDrafts,
   getOfflineDraftHistory,
@@ -373,9 +375,7 @@ async function imageDataUrl(url: string) {
   });
 }
 
-async function shareDraftOrderReport(draft: OrderDraft, sellerName: string, withReference = false, reportWindow?: Window | null) {
-  const isMobileDevice = /Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(navigator.userAgent);
-  const desktopReportWindow = reportWindow === undefined ? (isMobileDevice ? null : window.open("about:blank", "_blank")) : reportWindow;
+async function buildOrderReportPdf(draft: OrderDraft, sellerName: string, withReference = false) {
   const { jsPDF } = await import("jspdf");
   const pdf = new jsPDF({ unit: "mm", format: "letter", orientation: "portrait" });
   const pageWidth = pdf.internal.pageSize.getWidth();
@@ -384,9 +384,7 @@ async function shareDraftOrderReport(draft: OrderDraft, sellerName: string, with
   const width = pageWidth - margin * 2;
   const black = [0, 0, 0] as const;
   const total = cartTotal(draft.cart);
-  const fileBase = `${draft.partner.NOMEPARC}-${draft.id}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase();
   const reportTitle = withReference ? "Pedido com Código de barras" : "Pedido de venda";
-  const fileName = `${withReference ? "pedido-com-codigo-de-barras" : "pedido"}-${fileBase || "rascunho"}.pdf`;
   pdf.setProperties({ title: reportTitle, subject: `Pedido de ${draft.partner.NOMEPARC}` });
   let y = 15;
 
@@ -529,23 +527,10 @@ async function shareDraftOrderReport(draft: OrderDraft, sellerName: string, with
   cell(summaryX, y + 18, 38, 9, "Total", "left", true);
   cell(summaryX + 38, y + 18, 34, 9, money(total), "right");
 
-  const reportBlob = pdf.output("blob");
-  if (desktopReportWindow) {
-    const reportUrl = URL.createObjectURL(reportBlob);
-    desktopReportWindow.location.replace(reportUrl);
-    window.setTimeout(() => URL.revokeObjectURL(reportUrl), 60_000);
-    return;
-  }
-  const file = new File([reportBlob], fileName, { type: "application/pdf" });
-  const canShareFile = typeof navigator !== "undefined" && typeof navigator.share === "function" && (!navigator.canShare || navigator.canShare({ files: [file] }));
-  if (canShareFile) {
-    await navigator.share({ files: [file], title: reportTitle, text: `${reportTitle} - ${draft.partner.NOMEPARC}` });
-    return;
-  }
-  pdf.save(fileName);
+  return pdf.output("blob");
 }
 
-async function downloadSalesReport(input: {
+async function buildSalesReportPdf(input: {
   dashboard: DashboardData;
   sellerName: string;
   periodLabel: string;
@@ -798,13 +783,12 @@ async function downloadSalesReport(input: {
     document.text(`Pagina ${page} de ${pageCount}`, pageWidth - margin, pageHeight - 6, { align: "right" });
   }
 
-  const fileSeller = sellerName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase();
-  document.save(`relatorio-vendas-${fileSeller || "vendedor"}-${input.dateFrom}-a-${input.dateTo}.pdf`);
+  return document.output("blob");
 }
 
 type DashboardPanelReport = "evolution" | "products" | "groups" | "clients" | "portfolio";
 
-async function downloadDashboardPanelReport(input: {
+async function buildDashboardPanelReportPdf(input: {
   kind: DashboardPanelReport;
   dashboard: DashboardData;
   sellerName: string;
@@ -822,13 +806,6 @@ async function downloadDashboardPanelReport(input: {
     groups: "Vendas por grupo de produto",
     clients: "Relacionamento com clientes",
     portfolio: "Carteira de clientes",
-  };
-  const fileNames: Record<DashboardPanelReport, string> = {
-    evolution: "evolucao-vendas",
-    products: "mix-vendas",
-    groups: "grupos-produtos",
-    clients: "clientes-periodo",
-    portfolio: "carteira-clientes",
   };
   const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
   const pageWidth = pdf.internal.pageSize.getWidth();
@@ -1075,8 +1052,7 @@ async function downloadDashboardPanelReport(input: {
     pdf.text(`Norte Sul Sementes - ${titles[kind]}`, margin, pageHeight - 6);
     pdf.text(`Pagina ${page} de ${pages}`, pageWidth - margin, pageHeight - 6, { align: "right" });
   }
-  const sellerFile = sellerName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase();
-  pdf.save(`relatorio-${fileNames[kind]}-${sellerFile || "vendedor"}-${input.dateFrom}-a-${input.dateTo}.pdf`);
+  return pdf.output("blob");
 }
 
 const normalizeProductSearch = (value: unknown) =>
@@ -1548,6 +1524,20 @@ export function SalesApp() {
     }
   };
 
+  const openOrderForClient = (client: Client, requestedSellerId: number, requestedSellerName: string) => {
+    if (requestedSellerId !== sellerId && !navigator.onLine) {
+      setToast(DELEGATED_ORDER_OFFLINE);
+      return;
+    }
+    setPreparedDuplicate(null);
+    setActiveDraft(null);
+    setStartingPartner(client);
+    setOrderSellerId(requestedSellerId);
+    setOrderSellerName(requestedSellerName);
+    pushHistoryView("new");
+    setScreen("new");
+  };
+
   const draftKey = sellerId ? `norte-sul-vendas:drafts:${sellerId}` : "";
 
   useEffect(() => {
@@ -1866,24 +1856,29 @@ export function SalesApp() {
     );
   }
 
-  if (!offlineData || offlineData.seller.sellerId !== sellerId) {
+  const firstLoad = !offlineData || offlineData.seller.sellerId !== sellerId;
+  if (syncing || firstLoad) {
     return (
       <main className="app-loader first-load-screen">
         <section className="first-load-card" aria-labelledby="first-load-title" aria-busy={syncing}>
           <BrandMark />
           <div className="first-load-icon"><Database size={28} /></div>
-          <h1 id="first-load-title">Preparando seu aplicativo</h1>
-          <p>Estamos fazendo a primeira carga de dados. O app será liberado assim que tudo estiver salvo neste aparelho.</p>
+          <h1 id="first-load-title">{loadError ? "Não foi possível concluir a carga" : firstLoad ? "Preparando seu aplicativo" : "Atualizando seu aplicativo"}</h1>
+          <p>{loadError
+            ? "Tente novamente para concluir a carga."
+            : firstLoad
+              ? "Estamos fazendo a primeira carga de dados. O app será liberado assim que tudo estiver salvo neste aparelho."
+              : "O app será liberado assim que os dados atualizados estiverem salvos neste aparelho."}</p>
           {!loadError ? (
             <div role="status" aria-live="polite">
-              <progress className="first-load-progress" aria-label="Primeira carga em andamento" />
+              <progress className="first-load-progress" aria-label="Carga em andamento" />
               <p className="first-load-stage">{loadStage}</p>
               <small>Aguarde e mantenha esta página aberta. Isso pode levar alguns minutos.</small>
             </div>
           ) : (
             <div className="first-load-error" role="alert">
               <p>{loadError}</p>
-              <button className="primary" disabled={!online || syncing} onClick={() => void makeLoad()}>Tentar novamente</button>
+              <button className="primary" disabled={!online || syncing} onClick={() => void makeLoad(true, screen === "more")}>Tentar novamente</button>
               {!online && <small>Conecte-se à internet para continuar.</small>}
               <button className="secondary" disabled={syncing} onClick={() => void logout()}>Voltar ao login</button>
             </div>
@@ -1910,6 +1905,10 @@ export function SalesApp() {
         onLogout={requestLogout}
       />
       <main className="main-shell">
+        {loadError && <div className="load-fallback-notice" role="status">
+          <span><strong>Não foi possível atualizar a carga.</strong> Você pode continuar usando a última carga salva.</span>
+          {screen === "more" && <button className="secondary" type="button" disabled={!online} onClick={() => void makeLoad(true, true)}>Tentar novamente</button>}
+        </div>}
         {screen === "home" ? (
           <HomeScreen sellerId={sellerId} sellerName={sellerName || user} online={online} canAnalyzeSellers={canMonitorSales} />
         ) : screen === "general-sales" ? (
@@ -1998,6 +1997,7 @@ export function SalesApp() {
             canAnalyzeSellers={canMonitorSales}
             currentSellerId={sellerId}
             currentSellerName={sellerName || user}
+            onCreateOrder={openOrderForClient}
           />
         ) : screen === "goals" ? (
           <GoalsScreen key={userId} online={online} onNotice={message=>setToast(message)} />
@@ -2598,6 +2598,8 @@ function HomeScreen({ sellerId, sellerName, online, canAnalyzeSellers }: { selle
 
   const generateCompleteReport = async () => {
     if (!dashboard || generatingReport) return;
+    const tab = openPdfTab();
+    if (!tab) { setReportError(PDF_POPUP_ERROR); return; }
     setGeneratingReport(true);
     setReportError("");
     try {
@@ -2616,7 +2618,7 @@ function HomeScreen({ sellerId, sellerName, online, canAnalyzeSellers }: { selle
           // O resumo carregado permite gerar o PDF mesmo se a consulta detalhada falhar.
         }
       }
-      await downloadSalesReport({
+      tab.show(await buildSalesReportPdf({
         dashboard,
         sellerName: selectedSellerName,
         periodLabel,
@@ -2624,8 +2626,9 @@ function HomeScreen({ sellerId, sellerName, online, canAnalyzeSellers }: { selle
         dateTo: appliedPeriod.to,
         products,
         clients,
-      });
+      }));
     } catch (error) {
+      tab.close();
       setReportError(error instanceof Error ? error.message : "Não foi possível gerar o relatório agora.");
     } finally {
       setGeneratingReport(false);
@@ -2634,6 +2637,8 @@ function HomeScreen({ sellerId, sellerName, online, canAnalyzeSellers }: { selle
 
   const generatePanelReport = async (kind: DashboardPanelReport) => {
     if (!dashboard || generatingPanelReport || generatingReport) return;
+    const tab = openPdfTab();
+    if (!tab) { setReportError(PDF_POPUP_ERROR); return; }
     setGeneratingPanelReport(kind);
     setReportError("");
     const cachedRows = (type: DashboardDetailType) => {
@@ -2682,7 +2687,7 @@ function HomeScreen({ sellerId, sellerName, online, canAnalyzeSellers }: { selle
           { segment: "Clientes que precisam de atencao", rows: inactiveClients },
         ];
       }
-      await downloadDashboardPanelReport({
+      tab.show(await buildDashboardPanelReportPdf({
         kind,
         dashboard,
         sellerName: selectedSellerName,
@@ -2691,8 +2696,9 @@ function HomeScreen({ sellerId, sellerName, online, canAnalyzeSellers }: { selle
         dateTo: appliedPeriod.to,
         rows,
         portfolioRows,
-      });
+      }));
     } catch (error) {
+      tab.close();
       setReportError(error instanceof Error ? error.message : "Não foi possível gerar o PDF deste painel.");
     } finally {
       setGeneratingPanelReport(null);
@@ -3227,6 +3233,8 @@ function OrdersScreen({
     }
   };
   const reportDraft = async (draft: OrderDraft, withReference = false) => {
+    const tab = openPdfTab();
+    if (!tab) { setDraftReportError(PDF_POPUP_ERROR); return; }
     const reportKey = `${draft.id}:${withReference ? "barcode" : "standard"}`;
     setReportingDraftKey(reportKey);
     setDraftReportError("");
@@ -3257,8 +3265,9 @@ function OrdersScreen({
           })),
         };
       }
-      await shareDraftOrderReport(reportDraftData, sellerNameForDraft(draft), withReference);
+      tab.show(await buildOrderReportPdf(reportDraftData, sellerNameForDraft(draft), withReference));
     } catch (err) {
+      tab.close();
       if (!(err instanceof DOMException && err.name === "AbortError")) {
         setDraftReportError(err instanceof Error ? err.message : "Não foi possível gerar o relatório.");
       }
@@ -3268,20 +3277,15 @@ function OrdersScreen({
   };
   const reportSentOrder = async (order: ApiRow, withReference = false) => {
     setDraftMenuId(null);
+    const tab = openPdfTab();
+    if (!tab) { setDraftReportError(PDF_POPUP_ERROR); return; }
     setDraftReportError("");
-    const isMobile = /Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(navigator.userAgent);
-    const popup = isMobile ? null : window.open("about:blank", "_blank");
-    if (!isMobile && !popup) {
-      setDraftReportError("Permita pop-ups para abrir o relatório.");
-      return;
-    }
-    if (popup) popup.document.body.textContent = "Carregando relatório do pedido...";
     setReportingDraftKey(`pedido-${order.NUNOTA}`);
     try {
       const result = await api<{ draft: OrderDraft }>(`/api/sankhya/order-report?nunota=${Number(order.NUNOTA)}`, { cache: "no-store" });
-      await shareDraftOrderReport(result.draft, result.draft.sellerName || "", withReference, popup);
+      tab.show(await buildOrderReportPdf(result.draft, result.draft.sellerName || "", withReference));
     } catch (error) {
-      popup?.close();
+      tab.close();
       if (!(error instanceof DOMException && error.name === "AbortError")) {
         setDraftReportError(error instanceof Error ? error.message : "Não foi possível gerar o relatório.");
       }
@@ -3291,14 +3295,8 @@ function OrdersScreen({
   };
   const openOrderPdf = async (order: ApiRow, action: "danfe" | "boleto") => {
     const key = `${order.NUNOTA}:${action}`;
-    const popup = window.open("about:blank", "_blank");
-    if (!popup) {
-      setOrderDocumentError("O navegador bloqueou a nova aba. Permita pop-ups para abrir o documento.");
-      return;
-    }
-    popup.document.title = action === "danfe" ? "Carregando DANFE" : "Carregando boleto";
-    popup.document.body.textContent = "Carregando documento do Sankhya...";
-    popup.document.body.style.cssText = "font: 16px Arial; padding: 32px; color: #174d39";
+    const tab = openPdfTab();
+    if (!tab) { setOrderDocumentError(PDF_POPUP_ERROR); return; }
     setOpeningOrderDocument(key);
     setOrderDocumentError("");
     try {
@@ -3309,14 +3307,10 @@ function OrdersScreen({
       }
       const bytes = new Uint8Array(await response.arrayBuffer());
       if (new TextDecoder().decode(bytes.slice(0, 4)) !== "%PDF") throw new Error("O Sankhya retornou um arquivo inválido.");
-      const objectUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-      popup.location.replace(objectUrl);
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10 * 60 * 1000);
+      tab.show(new Blob([bytes], { type: "application/pdf" }));
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Não foi possível abrir o documento.";
-      popup.document.title = "Documento indisponível";
-      popup.document.body.textContent = message;
-      setOrderDocumentError(message);
+      tab.close();
+      setOrderDocumentError(error instanceof Error ? error.message : "Não foi possível abrir o documento.");
     } finally {
       setOpeningOrderDocument(null);
     }
@@ -3508,6 +3502,7 @@ function ClientsScreen({
   canAnalyzeSellers,
   currentSellerId,
   currentSellerName,
+  onCreateOrder,
 }: {
   currentUserId: number;
   clients: Client[];
@@ -3517,6 +3512,7 @@ function ClientsScreen({
   canAnalyzeSellers: boolean;
   currentSellerId: number;
   currentSellerName: string;
+  onCreateOrder: (client: Client, sellerId: number, sellerName: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [registrationOpen, setRegistrationOpen] = useState(false);
@@ -3525,6 +3521,7 @@ function ClientsScreen({
   const [selectedSellerId, setSelectedSellerId] = useState(currentSellerId);
   const [sellers, setSellers] = useState<DashboardSeller[]>([]);
   const [portfolio, setPortfolio] = useState<Client[]>(clients);
+  const [portfolioSellerId, setPortfolioSellerId] = useState(currentSellerId);
   useEffect(() => setSelectedClient(null), [currentUserId, currentSellerId, selectedSellerId]);
   const [loadingSelectedPortfolio, setLoadingSelectedPortfolio] = useState(false);
   useEffect(() => setSelectedSellerId(currentSellerId), [currentSellerId]);
@@ -3537,24 +3534,25 @@ function ClientsScreen({
   useEffect(() => {
     if (selectedSellerId === currentSellerId) {
       setPortfolio(clients);
+      setPortfolioSellerId(currentSellerId);
+      setLoadingSelectedPortfolio(false);
       return;
     }
-    if (!online) return;
+    if (!online) { setLoadingSelectedPortfolio(false); return; }
     let cancelled = false;
     setLoadingSelectedPortfolio(true);
     api<{ rows: Client[] }>(`/api/sankhya/data?kind=portfolio&seller=${selectedSellerId}`, { cache: "no-store" })
-      .then((result) => { if (!cancelled) setPortfolio(result.rows); })
-      .catch(() => { if (!cancelled) setPortfolio([]); })
+      .then((result) => { if (!cancelled) { setPortfolio(result.rows); setPortfolioSellerId(selectedSellerId); } })
+      .catch(() => { if (!cancelled) { setPortfolio([]); setPortfolioSellerId(selectedSellerId); } })
       .finally(() => { if (!cancelled) setLoadingSelectedPortfolio(false); });
     return () => { cancelled = true; };
   }, [selectedSellerId, currentSellerId, clients, online]);
   const selectedSellerName = sellers.find((seller) => seller.CODVEND === selectedSellerId)?.APELIDO || currentSellerName;
-  const normalized = query.trim().toLowerCase();
-  const filtered = portfolio.filter((client) =>
-    `${client.NOMEPARC} ${client.CODPARC} ${client.CGCCPF ?? ""}`.toLowerCase().includes(normalized),
-  );
-  const configured = portfolio.filter((client) => client.CODTAB != null).length;
-  const isLoading = loading || loadingSelectedPortfolio;
+  const scopedPortfolio = portfolioSellerId === selectedSellerId ? portfolio : [];
+  const configured = scopedPortfolio.filter((client) => client.CODTAB != null).length;
+  const isLoading = loading || loadingSelectedPortfolio || (online && portfolioSellerId !== selectedSellerId);
+  const cityFilter = useClientCityFilter(scopedPortfolio, isLoading);
+  const filtered = cityFilter.filterClients(query).map(entry => entry.client);
 
   return (
     <div className="page clients-page">
@@ -3567,16 +3565,19 @@ function ClientsScreen({
           <input aria-label="Buscar cliente por nome, código ou CPF/CNPJ" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Nome, código ou CPF/CNPJ" />
         </label>
         {canAnalyzeSellers && sellers.length > 0 && (
-          <label className="clients-scope"><span>Vendedor</span><select value={selectedSellerId} onChange={(event) => setSelectedSellerId(Number(event.target.value))}>
+          <label className="clients-scope"><span>Vendedor</span><select value={selectedSellerId} onChange={(event) => { cityFilter.resetCity(); setSelectedClient(null); setSelectedSellerId(Number(event.target.value)); }}>
             {sellers.map((seller) => <option key={seller.CODVEND} value={seller.CODVEND}>{seller.APELIDO}</option>)}
           </select></label>
         )}
+        {cityFilter.trigger}
       </div>
+      {cityFilter.panel}
+      {cityFilter.notice}
 
       <section className="metrics client-metrics" aria-label="Resumo da carteira">
-        <Metric icon={<UsersRound />} label="Na carteira" value={isLoading ? "—" : String(portfolio.length)} />
+        <Metric icon={<UsersRound />} label="Na carteira" value={isLoading ? "—" : String(scopedPortfolio.length)} />
         <Metric icon={<CircleDollarSign />} label="Com tabela" value={isLoading ? "—" : String(configured)} />
-        <Metric blue icon={<ClipboardList />} label="Sem tabela" value={isLoading ? "—" : String(portfolio.length - configured)} />
+        <Metric blue icon={<ClipboardList />} label="Sem tabela" value={isLoading ? "—" : String(scopedPortfolio.length - configured)} />
       </section>
 
       <section>
@@ -3603,10 +3604,10 @@ function ClientsScreen({
               </span>
             </button>
           ))}
-          {!isLoading && !filtered.length && <div className="empty-state">{query.trim() ? "Nenhum cliente encontrado." : "Nenhum cliente nesta carteira."}</div>}
+          {!isLoading && !filtered.length && <div className="empty-state">{cityFilter.cityLabel ? `Nenhum cliente encontrado em ${cityFilter.cityLabel}.` : query.trim() ? "Nenhum cliente encontrado." : "Nenhum cliente nesta carteira."}</div>}
         </div>
       </section>
-      {selectedClient && <ClientDetailsPanel key={`${currentUserId}:${selectedSellerId}:${selectedClient.CODPARC}`} client={selectedClient} orders={selectedSellerId === currentSellerId ? orders : []} userId={currentUserId} sessionSellerId={currentSellerId} sellerId={selectedSellerId} online={online} onClose={() => setSelectedClient(null)} />}
+      {selectedClient && <ClientDetailsPanel key={`${currentUserId}:${selectedSellerId}:${selectedClient.CODPARC}`} client={selectedClient} orders={selectedSellerId === currentSellerId ? orders : []} userId={currentUserId} sessionSellerId={currentSellerId} sellerId={selectedSellerId} online={online} onCreateOrder={() => { setSelectedClient(null); onCreateOrder(selectedClient, selectedSellerId, selectedSellerName); }} onClose={() => setSelectedClient(null)} />}
       {registrationOpen && <ClientRegistrationForm key={`${currentUserId}:${selectedSellerId}`} userId={currentUserId} sessionSellerId={currentSellerId} sellerId={selectedSellerId} sellerName={selectedSellerName} online={online}
         onClose={() => setRegistrationOpen(false)} onCreated={(id, data) => {
           setRegistrationOpen(false);
@@ -4121,6 +4122,70 @@ function MoreScreen({
   );
 }
 
+function useClientCityFilter(clients: Client[], disabled: boolean) {
+  const [city, setCity] = useState("");
+  const [cityPickerOpen, setCityPickerOpen] = useState(false);
+  const [citySearch, setCitySearch] = useState("");
+  const cityTrigger = useRef<HTMLButtonElement>(null);
+  const cityPanelId = useId();
+  const normalize = (value: unknown) => String(value ?? "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const { entries, cities } = useMemo(() => {
+    const options = new Map<string, string>();
+    const entries = clients.map(client => {
+      const name = String(client.NOMECID ?? "").trim().replace(/\s+/g, " ");
+      const uf = String(client.UF ?? "").trim().toUpperCase();
+      const cityKey = name ? `${normalize(name)}|${uf}` : "";
+      const cityName = uf && name ? `${name} - ${uf}` : name;
+      if (cityKey && !options.has(cityKey)) options.set(cityKey, cityName);
+      return { client, cityKey, cityName, name: normalize(client.NOMEPARC), document: String(client.CGCCPF ?? "").replace(/\D/g, "") };
+    });
+    return { entries, cities: [...options].sort((a, b) => a[1].localeCompare(b[1], "pt-BR")) };
+  }, [clients]);
+  const cityLabel = cities.find(([key]) => key === city)?.[1];
+  const visibleCities = cities.filter(([, label]) => normalize(label).includes(normalize(citySearch)));
+  const closeCityPicker = () => {
+    setCityPickerOpen(false);
+    setCitySearch("");
+    cityTrigger.current?.focus();
+  };
+  const handleCityEscape = (event: React.KeyboardEvent) => {
+    if (event.key !== "Escape" || !cityPickerOpen) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeCityPicker();
+  };
+  const trigger = (
+          <button ref={cityTrigger} type="button" className={`client-picker-city${cityLabel ? " is-active" : ""}`} aria-expanded={cityPickerOpen} aria-controls={cityPanelId} aria-label={`Filtrar por cidade: ${cityLabel || "Todas as cidades"}`} onKeyDown={handleCityEscape} onClick={() => cityPickerOpen ? closeCityPicker() : setCityPickerOpen(true)} disabled={disabled || !cities.length}>
+            <MapPin size={17} aria-hidden="true" /><span>{cityLabel || "Cidade"}</span><ChevronDown size={16} aria-hidden="true" />
+          </button>
+  );
+  const panel = (
+        <div id={cityPanelId} className="client-picker-city-panel" onKeyDown={handleCityEscape} role="group" aria-label="Cidades da carteira" hidden={!cityPickerOpen}>
+          <strong className="client-picker-city-heading">Cidades da carteira</strong>
+          {cities.length > 8 && <label className="search-box"><Search size={17} aria-hidden="true" /><input aria-label="Buscar cidade" placeholder="Buscar cidade" value={citySearch} onChange={event => setCitySearch(event.target.value)} /></label>}
+          <ul className="client-picker-city-list">
+            {[["", "Todas as cidades"], ...visibleCities].map(([key, label]) => {
+              const selected = key === (cityLabel ? city : "");
+              return <li key={key}><button type="button" aria-pressed={selected} onClick={() => { setCity(key); closeCityPicker(); }}><span>{label}</span>{selected && <Check size={17} aria-hidden="true" />}</button></li>;
+            })}
+            {!visibleCities.length && <li className="client-picker-city-empty">Nenhuma cidade encontrada.</li>}
+          </ul>
+        </div>
+  );
+  const notice = !cityPickerOpen && cityLabel && <div className="client-picker-city-status"><p role="status">Filtro de cidade ativo: <strong>{cityLabel}</strong>. Exibindo apenas clientes dessa cidade.</p><button type="button" onClick={() => setCity("")}>Limpar cidade</button></div>;
+  const scopedEntries = cityLabel ? entries.filter(entry => entry.cityKey === city) : entries;
+  const resetCity = () => { setCity(""); setCityPickerOpen(false); setCitySearch(""); };
+  const filterClients = (query: string) => {
+    const term = normalize(query);
+    const documentQuery = /^[\d./\s-]+$/.test(term) ? term.replace(/\D/g, "") : "";
+    return scopedEntries.filter(entry => (
+      entry.name.includes(term) || String(entry.client.CODPARC).includes(term) ||
+      (documentQuery && entry.document.includes(documentQuery))
+    ));
+  };
+  return { trigger, panel, notice, cityLabel, cityPickerOpen, filterClients, resetCity };
+}
+
 function ClientPickerModal({
   clients,
   loading,
@@ -4137,26 +4202,8 @@ function ClientPickerModal({
   onSelect: (client: Partner) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [city, setCity] = useState("");
-  const normalize = (value: unknown) => String(value ?? "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const { entries, cities } = useMemo(() => {
-    const options = new Map<string, string>();
-    const entries = clients.map(client => {
-      const name = String(client.NOMECID ?? "").trim().replace(/\s+/g, " ");
-      const uf = String(client.UF ?? "").trim().toUpperCase();
-      const cityKey = name ? `${normalize(name)}|${uf}` : "";
-      if (cityKey && !options.has(cityKey)) options.set(cityKey, uf ? `${name} - ${uf}` : name);
-      return { client, cityKey, name: normalize(client.NOMEPARC), document: String(client.CGCCPF ?? "").replace(/\D/g, "") };
-    });
-    return { entries, cities: [...options].sort((a, b) => a[1].localeCompare(b[1], "pt-BR")) };
-  }, [clients]);
-  const cityLabel = cities.find(([key]) => key === city)?.[1];
-  const term = normalize(query);
-  const documentQuery = /^[\d./\s-]+$/.test(term) ? term.replace(/\D/g, "") : "";
-  const filtered = entries.filter(entry => (!cityLabel || entry.cityKey === city) && (
-    entry.name.includes(term) || String(entry.client.CODPARC).includes(term) ||
-    (documentQuery && entry.document.includes(documentQuery))
-  ));
+  const { trigger, panel, notice, cityLabel, cityPickerOpen, filterClients } = useClientCityFilter(clients, loading);
+  const filtered = filterClients(query);
 
   return (
     <div className="modal-backdrop client-picker-backdrop" role="dialog" aria-modal="true" aria-label="Selecionar cliente">
@@ -4168,22 +4215,21 @@ function ClientPickerModal({
         {offlineWarning ? <div className="global-error" role="alert">{offlineWarning}</div> : <>
         <div className="client-picker-filters">
           <label className="search-box"><Search size={21} aria-hidden="true" /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Buscar por nome, código ou CPF/CNPJ" placeholder="Buscar por nome, código ou CPF/CNPJ" /></label>
-          <select className="client-picker-city" aria-label="Filtrar por cidade" value={cityLabel ? city : ""} onChange={event => setCity(event.target.value)} disabled={loading || !cities.length}>
-            <option value="">Todas as cidades</option>
-            {cities.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select>
+          {trigger}
         </div>
-        {cityLabel && <div className="client-picker-city-status"><p role="status">Filtro de cidade ativo: <strong>{cityLabel}</strong>. Exibindo apenas clientes dessa cidade.</p><button type="button" onClick={() => setCity("")}>Limpar cidade</button></div>}
+        {panel}
+        {notice}
+        {!cityPickerOpen &&
         <div className="client-picker-list">
-          {loading ? <div className="empty-state"><LoaderCircle className="spin" /> Carregando sua carteira...</div> : filtered.map(({ client }) => (
+          {loading ? <div className="empty-state"><LoaderCircle className="spin" /> Carregando sua carteira...</div> : filtered.map(({ client, cityName }) => (
             <button key={client.CODPARC} onClick={() => onSelect(client)}>
               <span className="client-avatar"><Building2 size={20} /></span>
-              <span><strong>{client.NOMEPARC}</strong><small>Cód. {client.CODPARC}{client.CGCCPF ? ` · ${client.CGCCPF}` : ""}</small></span>
+              <span><strong>{client.NOMEPARC}</strong><small>Cód. {client.CODPARC}{client.CGCCPF ? ` · ${client.CGCCPF}` : ""}{cityName && <> · <b className="client-picker-city-name">{cityName}</b></>}</small></span>
               <ArrowRight size={18} />
             </button>
           ))}
           {!loading && !filtered.length && <div className="empty-state">{cityLabel ? `Nenhum cliente encontrado em ${cityLabel}.` : "Nenhum cliente encontrado na sua carteira."}</div>}
-        </div>
+        </div>}
         </>}
       </section>
     </div>

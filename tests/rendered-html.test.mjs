@@ -176,8 +176,8 @@ test("shows a seller-scoped monthly performance dashboard", async () => {
   assert.match(appSource, /Tempo sem comprar/);
   assert.match(appSource, /<h2>Vendas por grupo<\/h2>/);
   assert.match(appSource, /Gerar relatório completo/);
-  assert.match(appSource, /downloadSalesReport/);
-  assert.match(appSource, /downloadDashboardPanelReport/);
+  assert.match(appSource, /buildSalesReportPdf/);
+  assert.match(appSource, /buildDashboardPanelReportPdf/);
   assert.match(appSource, /className="panel-pdf-button"/);
   assert.match(appSource, /panelPdfButton\("evolution"/);
   assert.match(appSource, /panelPdfButton\("products"/);
@@ -275,8 +275,8 @@ test("defaults the orders list to the current month with quick period filters", 
   assert.match(ordersScreen, /canDownloadOrderNfe\(order\) && <button[^>]+aria-label="Abrir DANFE"/);
   assert.match(ordersScreen, /canDownloadOrderBoleto\(order\) && <button[^>]+aria-label="Abrir boleto"/);
   assert.doesNotMatch(ordersScreen, /Ver todos|Período ativo|Rascunho automático · Vendedor/);
-  assert.match(ordersScreen, /window\.open\("about:blank", "_blank"\)/);
-  assert.match(ordersScreen, /URL\.createObjectURL\(new Blob\(\[bytes\], \{ type: "application\/pdf" \}\)\)/);
+  assert.match(ordersScreen, /const tab = openPdfTab\(\)/);
+  assert.match(ordersScreen, /tab\.show\(new Blob\(\[bytes\], \{ type: "application\/pdf" \}\)\)/);
   assert.match(ordersScreen, /isOrderBilled\(order\)/);
   assert.match(ordersScreen, /Number\(order\.CODTIPOPER\) === 6 \? "Bonificação" : "Pedido de venda"/);
   assert.match(ordersScreen, /order\.NUNOTA[\s\S]*?order\.NUMNOTA[\s\S]*?order\.CODPARC[\s\S]*?order\.NOMEPARC/);
@@ -423,7 +423,7 @@ test("keeps the new sales-order flow modal, filter-first and draft-aware", async
   assert.match(source, /sellerName: actingSellerName/);
   assert.doesNotMatch(source, /draftSellerId === selectedSellerId/);
   assert.match(source, /event\.target\.closest\("\.draft-actions"\)/);
-  assert.match(source, /shareDraftOrderReport/);
+  assert.match(source, /buildOrderReportPdf/);
   assert.match(source, /D A D O S   D O   C L I E N T E/);
   assert.match(source, /Pedido com Código de barras/);
   assert.match(source, /pdf\.setProperties\(\{ title: reportTitle/);

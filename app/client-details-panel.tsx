@@ -1,20 +1,24 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { Building2, LoaderCircle, X } from 'lucide-react';
+import { Building2, ClipboardList, LoaderCircle, MapPin, Phone, Plus, UserRound, X } from 'lucide-react';
 import { clientDetailDate, clientOrderHistory, type ClientDetailRow, type ClientDetails } from './client-details-model';
 import { readClientDetails, saveClientDetails } from './client-details-store';
 import { isOrderBilled, orderConferenceLabel } from './order-status';
 
-const tabs = ['Perfil', 'Contatos', 'Endereço', 'Pedidos'];
+const tabs = [
+  { label:'Perfil', Icon:UserRound }, { label:'Contatos', Icon:Phone },
+  { label:'Endereço', Icon:MapPin }, { label:'Pedidos', Icon:ClipboardList },
+];
 const currency = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 function Info({ label, value }: { label: string; value: string | number | null | undefined }) {
   const missing=value==null||value==='';
   return <div className="client-detail-field"><dt>{label}</dt><dd title={missing?'Não informado':undefined}>{missing?'—':String(value)}</dd></div>;
 }
 
-export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, sellerId, online, onClose }: {
+export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, sellerId, online, onClose, onCreateOrder }: {
   client: ClientDetailRow; orders: ClientDetailRow[]; userId: number; sessionSellerId: number; sellerId: number; online: boolean; onClose: () => void;
+  onCreateOrder?: () => void;
 }) {
   const [tab, setTab] = useState(0);
   const [details, setDetails] = useState<ClientDetails | null>(null);
@@ -63,34 +67,54 @@ export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, se
   const profile = details?.client || client;
   const history = clientOrderHistory(details?.orders || orders, partnerId);
   return <dialog ref={dialogRef} className="client-details-panel" aria-labelledby={`${id}-title`} onCancel={event => { event.preventDefault(); onClose(); }}>
-    <header><span className="client-avatar"><Building2 size={22} /></span><div><h2 id={`${id}-title`}>{profile.NOMEPARC}</h2><small className="client-detail-code">Cód. {partnerId}</small></div><button type="button" className="icon-button" onClick={onClose} aria-label="Fechar informações do cliente" autoFocus><X size={22} /></button></header>
-    <div className="client-detail-tabs" role="tablist" aria-label="Informações do cliente">{tabs.map((label, index) => <button key={label} type="button" role="tab" id={`${id}-tab-${index}`} aria-controls={`${id}-content-${index}`} aria-selected={tab === index} tabIndex={tab === index ? 0 : -1} onClick={() => setTab(index)} onKeyDown={event => {
+    <header>
+      <span className="client-avatar"><Building2 size={22} aria-hidden="true" /></span>
+      <div><h2 id={`${id}-title`}>{profile.NOMEPARC}</h2><small className="client-detail-code">Cód. {partnerId}</small></div>
+      {onCreateOrder && <button type="button" className="primary client-detail-create-order" onClick={onCreateOrder}><Plus size={16} aria-hidden="true" /> Criar pedido</button>}
+      <button type="button" className="icon-button" onClick={onClose} aria-label="Fechar informações do cliente" autoFocus><X size={20} aria-hidden="true" /></button>
+    </header>
+    <div className="client-detail-tabs" role="tablist" aria-label="Informações do cliente">{tabs.map(({label, Icon}, index) => <button key={label} type="button" role="tab" id={`${id}-tab-${index}`} aria-controls={`${id}-content-${index}`} aria-selected={tab === index} tabIndex={tab === index ? 0 : -1} onClick={() => setTab(index)} onKeyDown={event => {
       const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : null;
       if (next !== null) { event.preventDefault(); setTab(next); document.getElementById(`${id}-tab-${next}`)?.focus(); }
-    }}>{label}</button>)}</div>
+    }}><Icon size={15} aria-hidden="true" />{label}</button>)}</div>
     <div className="client-details-body">
       {loading ? <p className="client-detail-status client-detail-banner" role="status"><LoaderCircle size={16} className="spin" /> Atualizando dados…</p> : !online && <p className="client-detail-status client-detail-banner">Dados salvos neste aparelho{details ? ` · ${new Date(details.savedAt).toLocaleString('pt-BR')}` : ''}</p>}
       {error && <div className="global-error" role="alert">{error} <button type="button" className="secondary" onClick={() => setRetry(n => n + 1)}>Tentar novamente</button></div>}
       {cacheError && <p className="client-detail-status" role="status">{cacheError}</p>}
       {tabs.map((_, index) => <section key={index} role="tabpanel" hidden={tab !== index} id={`${id}-content-${index}`} aria-labelledby={`${id}-tab-${index}`} tabIndex={0}>
-        {index === 0 && <dl className="client-detail-grid">
-          <Info label="Razão social" value={profile.RAZAOSOCIAL} />
-          <Info label="CPF / CNPJ" value={profile.CGCCPF} /><Info label="Inscrição estadual" value={profile.INSCESTAD} />
-          <Info label="Tipo de pessoa" value={profile.TIPPESSOA === 'J' ? 'Pessoa jurídica' : profile.TIPPESSOA === 'F' ? 'Pessoa física' : null} />
-          <Info label="Perfil principal" value={profile.PERFIL} /><Info label="Vendedor" value={profile.VENDEDOR || profile.CODVEND} />
-          <Info label="Tabela de preço" value={client.CODTAB != null ? `Tabela ${client.CODTAB}` : 'Sem tabela definida'} />
-          {client.GRUPOICMS!=null&&<Info label="Grupo ICMS" value={client.GRUPOICMS}/>}
-        </dl>}
-        {index === 1 && <><h3>Contato principal</h3><dl className="client-detail-grid"><Info label="Telefone" value={profile.TELEFONE} /><Info label="Celular" value={profile.CELULAR} /><Info label="E-mail" value={profile.EMAIL} /><Info label="E-mail para NF" value={profile.EMAILNFE} /></dl>
-          <h3>Contatos cadastrados</h3>{details ? details.contacts.length ? <div className="client-detail-contacts">{details.contacts.map(contact => <article key={String(contact.CODCONTATO)}><h4>{contact.NOMECONTATO}</h4><dl className="client-detail-grid"><Info label="Cargo" value={contact.CARGO} /><Info label="Telefone" value={contact.TELEFONE} /><Info label="Celular" value={contact.CELULAR} /><Info label="E-mail" value={contact.EMAIL} /></dl></article>)}</div> : <p className="client-detail-empty">Nenhum contato ativo cadastrado no Sankhya.</p> : <p className="client-detail-empty">{loading ? 'Carregando contatos...' : 'Conecte-se à internet para carregar os contatos cadastrados.'}</p>}
-        </>}
-        {index === 2 && <dl className="client-detail-grid">
+        {index === 0 && <div className="client-detail-sections client-detail-profile">
+          <div className="client-detail-card"><h3>Cadastro</h3><dl className="client-detail-grid">
+            <Info label="Razão social" value={profile.RAZAOSOCIAL} />
+            <Info label="Tipo de pessoa" value={profile.TIPPESSOA === 'J' ? 'Pessoa jurídica' : profile.TIPPESSOA === 'F' ? 'Pessoa física' : null} />
+            <Info label="CPF / CNPJ" value={profile.CGCCPF} /><Info label="Inscrição estadual" value={profile.INSCESTAD} />
+          </dl></div>
+          <div className="client-detail-card"><h3>Comercial</h3><dl className="client-detail-grid">
+            <Info label="Vendedor" value={profile.VENDEDOR || profile.CODVEND} /><Info label="Perfil principal" value={profile.PERFIL} />
+            <Info label="Tabela de preço" value={client.CODTAB != null ? `Tabela ${client.CODTAB}` : 'Sem tabela definida'} />
+            {client.GRUPOICMS!=null&&<Info label="Grupo ICMS" value={client.GRUPOICMS}/>}
+          </dl></div>
+        </div>}
+        {index === 1 && <div className="client-detail-sections">
+          <div className="client-detail-card"><h3>Contato principal</h3><dl className="client-detail-grid"><Info label="Telefone" value={profile.TELEFONE} /><Info label="Celular" value={profile.CELULAR} /><Info label="E-mail" value={profile.EMAIL} /><Info label="E-mail para NF" value={profile.EMAILNFE} /></dl></div>
+          {(details || !loading) && <div><h3>Outros contatos</h3>{details?.contacts.length ? <div className="client-detail-contacts">{details.contacts.map(contact => <article key={String(contact.CODCONTATO)}><h4>{contact.NOMECONTATO}</h4><dl className="client-detail-grid"><Info label="Cargo" value={contact.CARGO} /><Info label="Telefone" value={contact.TELEFONE} /><Info label="Celular" value={contact.CELULAR} /><Info label="E-mail" value={contact.EMAIL} /></dl></article>)}</div> : <p className="client-detail-empty">{details ? 'Nenhum outro contato cadastrado.' : 'Contatos adicionais indisponíveis.'}</p>}</div>}
+        </div>}
+        {index === 2 && <div className="client-detail-card"><dl className="client-detail-grid">
           <Info label="CEP" value={profile.CEP} /><Info label="Endereço" value={[profile.TIPOEND, profile.ENDERECO].filter(Boolean).join(' ')} /><Info label="Número" value={profile.NUMEND} />
           <Info label="Complemento" value={profile.COMPLEMENTO} /><Info label="Bairro" value={profile.BAIRRO} /><Info label="Cidade" value={profile.NOMECID} /><Info label="Estado" value={profile.UF} /><Info label="Município fiscal (IBGE)" value={profile.CODMUNFIS} />
-        </dl>}
-        {index === 3 && <><div className="client-history-heading"><span>{history.length} {history.length === 1 ? 'pedido' : 'pedidos'}</span></div>
-          {!details && history.length > 0 && <p className="client-detail-status">Histórico da última carga.</p>}
-          {history.length ? <div className="client-detail-orders">{history.map(order => <article key={Number(order.NUNOTA)}><div><strong>Pedido {order.NUNOTA}</strong><span className={`client-order-status ${isOrderBilled(order) ? 'billed' : ''}`}>{isOrderBilled(order) ? 'Faturado' : orderConferenceLabel(order)}</span></div><p>{Number(order.CODTIPOPER) === 6 ? 'Bonificação' : 'Pedido de venda'}</p><dl className="client-detail-grid"><Info label="Negociação" value={clientDetailDate(order.DTNEG)} /><Info label="Faturamento" value={isOrderBilled(order) ? clientDetailDate(order.DTFAT) : 'Não faturado'} /></dl><strong className="client-order-value">{currency(Number(order.VLRNOTA || 0))}</strong></article>)}</div> : <p className="client-detail-empty">{loading ? 'Carregando pedidos...' : details ? 'Nenhum pedido encontrado para este cliente nesta carteira.' : 'Nenhum pedido deste cliente disponível neste aparelho.'}</p>}
+        </dl></div>}
+        {index === 3 && <>
+          {history.length > 0 && <div className="client-history-heading"><span>{history.length} {history.length === 1 ? 'pedido' : 'pedidos'}{!details ? ' · Última carga' : ''}</span></div>}
+          {history.length ? <div className="client-detail-orders">{history.map(order => {
+            const billed = isOrderBilled(order);
+            return <article key={Number(order.NUNOTA)}>
+              <div className="client-order-heading">
+                <div><strong>Pedido {order.NUNOTA}</strong><small>{Number(order.CODTIPOPER) === 6 ? 'Bonificação' : 'Pedido de venda'}</small></div>
+                <span className={`client-order-status ${billed ? 'billed' : ''}`}>{billed ? 'Faturado' : orderConferenceLabel(order)}</span>
+                <strong className="client-order-value">{currency(Number(order.VLRNOTA || 0))}</strong>
+              </div>
+              <dl className="client-detail-grid"><Info label="Negociação" value={clientDetailDate(order.DTNEG)} /><Info label="Faturamento" value={billed ? clientDetailDate(order.DTFAT) : 'Não faturado'} /></dl>
+            </article>;
+          })}</div> : !loading && <p className="client-detail-empty">{details ? 'Nenhum pedido encontrado.' : 'Nenhum pedido salvo neste aparelho.'}</p>}
         </>}
       </section>)}
     </div>

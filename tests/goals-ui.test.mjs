@@ -72,7 +72,7 @@ test('scoped tabs reuse complete authorized results and do not inherit filters o
   const facts=[{date:'2026-11-04',sellerId:4,company:1,brand:'Feltrin',group:100,state:'MT',actual:500,wallet:50},{date:'2026-11-04',sellerId:5,company:6,brand:'Forth',group:200,state:'PR',actual:2000,wallet:100}];
   globalThis.fetch=async url=>{calls.push(String(url));return Response.json(String(url).includes('analytics')?{facts,updatedAt:1}:payload);};
   try{
-    const {GoalsScreen}=await load('../app/goals-central-screen.tsx',{'react':h.react,'react/jsx-runtime':jsx,'lucide-react':icons,'./goals-model':legacy,'./goals-central-model':model,'./goals-export':{},'./goals-management':{GoalManagement:()=>null},'./goals-charts':{GoalCharts:Chart}});
+    const {GoalsScreen}=await load('../app/goals-central-screen.tsx',{'react':h.react,'react/jsx-runtime':jsx,'lucide-react':icons,'./goals-model':{...legacy,currentGoalMonth:()=> '2026-11'},'./goals-central-model':model,'./goals-export':{},'./goals-management':{GoalManagement:()=>null},'./goals-charts':{GoalCharts:Chart}});
     const render=()=>{h.reset();const tree=GoalsScreen({online:true,onNotice(){}});h.run();return tree;};
     const select=(tree,label)=>find(find(tree,n=>n.type==='label'&&text(n)===label),n=>n.type==='select');
     render();await tick();render();await tick();let tree=render();
