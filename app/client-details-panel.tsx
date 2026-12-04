@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { Building2, ClipboardList, Copy, FileText, LoaderCircle, MapPin, MoreVertical, Phone, Plus, UserRound, X } from 'lucide-react';
-import { clientDetailDate, clientOrderHistory, filterClientOrderDates, type ClientDetailRow, type ClientDetails } from './client-details-model';
+import { clientDetailDate, clientOrderHistory, type ClientDetailRow, type ClientDetails } from './client-details-model';
 import { readClientDetails, saveClientDetails } from './client-details-store';
 import { canDownloadOrderNfe, isOrderBilled, orderConferenceLabel } from './order-status';
 import { OrderActionsMenu } from './order-actions-menu';
@@ -29,9 +29,6 @@ export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, se
   const [error, setError] = useState('');
   const [cacheError, setCacheError] = useState('');
   const [retry, setRetry] = useState(0);
-  const [dateField, setDateField] = useState<'DTNEG' | 'DTFAT'>('DTNEG');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
   const [actionOrder, setActionOrder] = useState<number | null>(null);
   const [orderActionError, setOrderActionError] = useState('');
   const [orderActionBusy, setOrderActionBusy] = useState(false);
@@ -76,7 +73,7 @@ export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, se
   }, [userId, sessionSellerId, sellerId, partnerId, online, retry]);
 
   const profile = details?.client || client;
-  const history = filterClientOrderDates(clientOrderHistory(details?.orders || orders, partnerId), dateField, dateFrom, dateTo);
+  const history = clientOrderHistory(details?.orders || orders, partnerId);
   const openInvoice = async (orderId: number) => {
     setActionOrder(null);
     setOrderActionError('');
@@ -135,12 +132,6 @@ export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, se
           <Info label="Complemento" value={profile.COMPLEMENTO} /><Info label="Bairro" value={profile.BAIRRO} /><Info label="Cidade" value={profile.NOMECID} /><Info label="Estado" value={profile.UF} /><Info label="Município fiscal (IBGE)" value={profile.CODMUNFIS} />
         </dl></div>}
         {index === 3 && <>
-          <div className="client-order-filters" role="group" aria-label="Filtrar pedidos por data">
-            <label>Data de<select value={dateField} onChange={event => setDateField(event.target.value === 'DTFAT' ? 'DTFAT' : 'DTNEG')}><option value="DTNEG">Negociação</option><option value="DTFAT">Faturamento</option></select></label>
-            <label>De<input type="date" value={dateFrom} max={dateTo || undefined} onChange={event => setDateFrom(event.target.value)} /></label>
-            <label>Até<input type="date" value={dateTo} min={dateFrom || undefined} onChange={event => setDateTo(event.target.value)} /></label>
-            {(dateFrom || dateTo) && <button type="button" className="secondary" onClick={() => { setDateFrom(''); setDateTo(''); }}>Limpar datas</button>}
-          </div>
           {orderActionBusy && <p className="client-detail-status" role="status"><LoaderCircle size={16} className="spin" /> Consultando pedido…</p>}
           {orderActionError && <p className="global-error" role="alert">{orderActionError}</p>}
           {history.length > 0 && <div className="client-history-heading"><span>{history.length} {history.length === 1 ? 'pedido' : 'pedidos'}{!details ? ' · Última carga' : ''}</span></div>}
@@ -160,7 +151,7 @@ export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, se
                 {!online && <small>Conecte-se para usar estas opções.</small>}
               </OrderActionsMenu>}
             </article>;
-          })}</div> : !loading && <p className="client-detail-empty">{dateFrom || dateTo ? 'Nenhum pedido no período selecionado.' : details ? 'Nenhum pedido encontrado.' : 'Nenhum pedido salvo neste aparelho.'}</p>}
+          })}</div> : !loading && <p className="client-detail-empty">{details ? 'Nenhum pedido encontrado.' : 'Nenhum pedido salvo neste aparelho.'}</p>}
         </>}
       </section>)}
     </div>

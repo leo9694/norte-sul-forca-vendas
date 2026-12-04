@@ -33,7 +33,7 @@ export async function renderClientPanel(kind,overrides={}, menu=null){
   const name=details?'ClientDetailsPanel':'ClientRegistrationForm';
   const raw=await readFile(new URL(details?'../app/client-details-panel.tsx':'../app/client-registration-form.tsx',import.meta.url),'utf8');
   let hook=0;
-  const bindings={React,useState:initial=>React.useState(++hook===10&&details?menu:initial),useRef:React.useRef,useId:React.useId,useEffect:React.useEffect,
+  const bindings={React,useState:initial=>React.useState(++hook===7&&details?menu:initial),useRef:React.useRef,useId:React.useId,useEffect:React.useEffect,
     Building2,ClipboardList,Copy,FileText,LoaderCircle,MapPin,MoreVertical,Phone,UserRound,X,ArrowLeft,Check,Plus,Search,Trash2,...detailsModel,...registrationModel,...orderStatus,
     OrderActionsMenu:({title,children})=>React.createElement('section',{'aria-label':title},children),
     localStorage:{getItem:()=>null},RegistrationFeedbackPanel:()=>null};
@@ -62,10 +62,11 @@ test('client panel groups contacts and address and keeps order details together'
   assert.doesNotMatch(html,/Histórico da última carga\./);
 });
 
-test('client history exposes negotiation and billing filters and gated actions',async()=>{
+test('client history shows negotiation and billing dates without filters and retains gated actions',async()=>{
   const order={CODPARC:101,NUNOTA:556,DTNEG:'17112026 00:00:00',DTFAT:'18112026',FATURADO:'S',STATUS_FATURAMENTO:'L',NFE_DISPONIVEL:'S'};
   const html=await renderClientPanel('details',{online:true,orders:[order],onDuplicateOrder(){}},556);
-  assert.match(html,/Filtrar pedidos por data[\s\S]*Negociação[\s\S]*Faturamento[\s\S]*Mais opções do pedido 556/);
+  assert.doesNotMatch(html,/Filtrar pedidos por data|Limpar datas|type="date"/);
+  assert.match(html,/Mais opções do pedido 556[\s\S]*Negociação[\s\S]*17\/11\/2026[\s\S]*Faturamento[\s\S]*18\/11\/2026/);
   assert.match(html,/Opções do pedido 556[\s\S]*Abrir NF-e[\s\S]*Duplicar pedido/);
   assert.doesNotMatch(html.slice(html.indexOf('Opções do pedido 556')),/disabled/);
   const unavailable=await renderClientPanel('details',{online:true,orders:[{...order,NFE_DISPONIVEL:'N'}],onDuplicateOrder(){}},556);

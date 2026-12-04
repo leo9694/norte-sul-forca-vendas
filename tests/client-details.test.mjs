@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
-import { clientOrderHistory, clientDetailDate, filterClientOrderDates } from '../app/client-details-model.ts';
+import { clientOrderHistory, clientDetailDate } from '../app/client-details-model.ts';
 import { orderBillingFields } from '../app/api/_lib/order-status.ts';
 
 test('offline history only includes this client, de-duplicates refreshed orders and keeps newest first', () => {
@@ -18,17 +18,6 @@ test('offline history only includes this client, de-duplicates refreshed orders 
   assert.equal(clientDetailDate('20/10/2026 00:00:00'), '20/10/2026');
   assert.equal(clientDetailDate('17112026 00:00:00'), '17/11/2026');
   assert.equal(clientDetailDate(null), 'Não informada');
-});
-
-test('history date filters distinguish negotiation from confirmed billing and include the endpoints', () => {
-  const orders = [
-    {NUNOTA:1,DTNEG:'15112026 00:00:00',DTFAT:'2026-11-17T00:00:00',FATURADO:'S',STATUS_FATURAMENTO:'L'},
-    {NUNOTA:2,DTNEG:'17/11/2026',DTFAT:null,FATURADO:'N'},
-    {NUNOTA:3,DTNEG:'2026-11-13',DTFAT:'17112026',FATURADO:'N'},
-  ];
-  assert.deepEqual(filterClientOrderDates(orders,'DTNEG','2026-11-15','2026-11-17').map(order=>order.NUNOTA),[1,2]);
-  assert.deepEqual(filterClientOrderDates(orders,'DTFAT','2026-11-17','2026-11-17').map(order=>order.NUNOTA),[1]);
-  assert.equal(filterClientOrderDates(orders,'DTFAT','',''),orders);
 });
 
 const source = await readFile(new URL('../app/api/_lib/client-details.ts', import.meta.url), 'utf8');

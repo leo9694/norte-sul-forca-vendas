@@ -1,5 +1,3 @@
-import { isOrderBilled } from './order-status.ts';
-
 export type ClientDetailRow = Record<string, string | number | null>;
 export type ClientDetails = {
   client: ClientDetailRow;
@@ -30,13 +28,4 @@ function clientDateKey(value: ClientDetailRow[string]): string {
   const key = iso?.[1] ?? (local ? `${local[3]}-${local[2]}-${local[1]}` : '');
   const time = Date.parse(key);
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === key ? key : '';
-}
-
-export function filterClientOrderDates(orders: ClientDetailRow[], field: 'DTNEG' | 'DTFAT', from: string, to: string) {
-  if (!from && !to) return orders;
-  return orders.filter(order => {
-    if (field === 'DTFAT' && !isOrderBilled(order)) return false;
-    const day = clientDateKey(order[field]);
-    return day && (!from || day >= from) && (!to || day <= to);
-  });
 }

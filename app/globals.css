@@ -1856,10 +1856,6 @@ textarea:focus { border-color: var(--green); }
 .client-detail-contacts > article,.client-detail-orders > article { padding:12px; }
 .client-detail-contacts h4 { margin:0 0 10px; }
 .client-history-heading { margin-bottom:8px; }
-.client-order-filters { display:flex; flex-wrap:wrap; align-items:end; gap:8px 12px; padding:10px; margin-bottom:12px; border:1px solid var(--line); border-radius:10px; background:#f6faf8; }
-.client-order-filters label { display:grid; gap:4px; flex:1 1 120px; min-width:0; color:var(--muted); font-size:11px; font-weight:650; }
-.client-order-filters :is(input,select) { min-height:40px; width:100%; min-width:0; padding:0 8px; border:1px solid var(--line); border-radius:8px; background:white; color:var(--ink); font-size:13px; }
-.client-order-filters button { min-height:40px; }
 .client-detail-orders article > .client-order-heading { position:relative; flex-wrap:wrap; gap:6px 10px; margin-bottom:10px; padding-right:46px; min-height:40px; }
 .client-order-heading > div { flex:1 1 100px; }
 .client-order-heading .draft-menu-trigger { position:absolute; top:0; right:0; width:40px; height:40px; padding:0; }
