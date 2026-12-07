@@ -810,7 +810,6 @@ export async function GET(request: Request) {
       const partner = numeric(url.searchParams.get("partner"));
       const priceCode = numeric(url.searchParams.get("priceCode"));
       const company = numeric(url.searchParams.get("company"));
-      const includeOutOfStock = url.searchParams.get("includeOutOfStock") === "1";
       const productGroups = (url.searchParams.get("groups") ?? url.searchParams.get("group") ?? "")
         .split(",")
         .map((value) => numeric(value))
@@ -818,6 +817,7 @@ export async function GET(request: Request) {
         .slice(0, 100);
       const brand = safeSearch(url.searchParams.get("brand"));
       const highlight = ["promotion", "lastPurchase", "bestSellers"].includes(url.searchParams.get("highlight") ?? "") ? url.searchParams.get("highlight")! : "";
+      const includeOutOfStock = highlight === "lastPurchase" || url.searchParams.get("includeOutOfStock") === "1";
       const productPage = Math.max(1, Math.min(numeric(url.searchParams.get("page"), 1), 10000));
       const productLimit = Math.max(1, Math.min(numeric(url.searchParams.get("limit") ?? "15", 15), 50));
       const firstProductRow = (productPage - 1) * productLimit + 1;
@@ -837,7 +837,15 @@ export async function GET(request: Request) {
       const highlightFilter = highlight === "promotion"
         ? `AND EXISTS (SELECT 1 FROM TGFDES D WHERE D.CODPROD = P.CODPROD AND D.DTINICIAL <= TRUNC(SYSDATE) AND (D.DTFINAL IS NULL OR D.DTFINAL >= TRUNC(SYSDATE)) AND (D.CODEMP = 0 OR D.CODEMP = ${company}) AND (D.CODTAB = 0 OR D.CODTAB = ${priceCode}) AND (D.CODPARC = 0 OR D.CODPARC = ${partner}))`
         : highlight === "lastPurchase"
-          ? `AND P.CODPROD IN (SELECT I.CODPROD FROM TGFITE I JOIN TGFCAB C ON C.NUNOTA = I.NUNOTA WHERE C.CODPARC = ${partner} AND C.TIPMOV = 'V' AND C.STATUSNOTA = 'L' AND C.DTNEG = (SELECT MAX(C2.DTNEG) FROM TGFCAB C2 WHERE C2.CODPARC = ${partner} AND C2.TIPMOV = 'V' AND C2.STATUSNOTA = 'L'))`
+          ? `AND P.CODPROD IN (
+              SELECT I.CODPROD
+                FROM TGFCAB C
+                JOIN TGFITE I ON I.NUNOTA = C.NUNOTA
+               WHERE C.CODPARC = ${partner}
+                 AND C.CODEMP = ${company}
+                 AND C.TIPMOV = 'V' AND C.STATUSNOTA = 'L'
+                 AND C.CODTIPOPER <> 10
+            )`
           : "";
       const productOrder = highlight === "bestSellers"
         ? "RELEVANCIA, SALES_FREQUENCY DESC, DESCRPROD, DISPONIVEL DESC, CODPROD"

@@ -53,6 +53,23 @@ test('delegated best sellers rank only eligible products and keep the selected s
   assert.match(queries[1],/FROM CONFIG_PRECOS\s+WHERE CODTAB = 4\s+UNION ALL/);
 });
 
+test('Últimas compras includes the entire confirmed purchase history of the selected customer and company', async ()=>{
+  const queries=[];
+  const get=route(async()=>({sellerId:7}),async(_session,sql)=>{
+    queries.push(sql);
+    return [{CODPROD:1010,DISPONIVEL:0},{CODPROD:1018,DISPONIVEL:12}];
+  },priceInheritanceCtes,async()=>false);
+  const response=await get(new Request('http://local?kind=products&partner=100&priceCode=4&company=2&highlight=lastPurchase&includeOutOfStock=0&limit=1&page=2'));
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{rows:[{CODPROD:1010,DISPONIVEL:0}],hasMore:true});
+  const [sql]=queries;
+  assert.match(sql,/P\.CODPROD IN \([\s\S]*C\.CODPARC = 100\s+AND C\.CODEMP = 2\s+AND C\.TIPMOV = 'V' AND C\.STATUSNOTA = 'L'\s+AND C\.CODTIPOPER <> 10/);
+  assert.doesNotMatch(sql,/DTNEG|ADD_MONTHS/);
+  assert.match(sql,/PE\.CODEMP = 2[\s\S]*PE\.CODTAB = 4[\s\S]*CL\.CODVEND = 7/);
+  assert.match(sql,/LEFT JOIN ESTOQUE E[\s\S]*LEFT JOIN PRECOS PR/);
+  assert.match(sql,/PAGE_ROW BETWEEN 2 AND 3/);
+});
+
 test('loaded catalog combines active products with the selected company stock and table price',()=>{
   const company=1,table=8;
   const snapshot={
@@ -92,6 +109,8 @@ test('regular catalog filters and subsequent pages use the loaded list without a
 test('delegated browsing never uses the manager cache and separates errors from no results',async()=>{
   const sales=await readFile(new URL('../app/sales-app.tsx',import.meta.url),'utf8');
   assert.match(sales,/const useLocalProducts = !delegatedOrder &&/);
+  assert.match(sales,/historyNeedsInternet = productHighlight === "lastPurchase" && !online/);
+  assert.match(sales,/>Últimas compras<\/button>/);
   assert.match(sales,/const canLoadOrderPromotions = !delegatedOrder \|\| \(online && !loading && !optionsError\)/);
   assert.match(sales,/!productSearchError && !products.length && <div className="empty-state">Nenhum produto encontrado/);
   assert.match(sales,/product-search-error"[\s\S]*setProductSearchAttempt/);
@@ -119,6 +138,11 @@ test('delegated order waits for a search, fetches the client table online and re
   new Function(...Object.keys(idle),compiled+';start();')(...Object.values(idle));
   assert.equal(timer,undefined);
   assert.equal(loading.at(-1),false);
+  const offlineHistory={...bindings,online:false,delegatedOrder:false,useLocalProducts:true,productHighlight:'lastPurchase',search:''};
+  new Function(...Object.keys(offlineHistory),compiled+';start();')(...Object.values(offlineHistory));
+  assert.equal(timer,undefined);
+  assert.equal(loading.at(-1),false);
+  assert.deepEqual(products.at(-1),[]);
   const start=new Function(...Object.keys(bindings),compiled+';return start;')(...Object.values(bindings));
   const cleanup=start();
   timer();

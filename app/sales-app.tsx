@@ -4783,7 +4783,8 @@ function NewOrderV2({
     setHasMoreProducts(false);
     setLoadingMoreProducts(false);
     setProductSearchError("");
-    const shouldLoad = phase === "products" && !!priceCode && !!companyCode && browseProducts && !delegatedOptionsUnavailable;
+    const historyNeedsInternet = productHighlight === "lastPurchase" && !online;
+    const shouldLoad = phase === "products" && !!priceCode && !!companyCode && browseProducts && !delegatedOptionsUnavailable && !historyNeedsInternet;
     setLoadingProducts(shouldLoad && !useLocalProducts);
     if (!shouldLoad) return;
     const controller = new AbortController();
@@ -4830,7 +4831,7 @@ function NewOrderV2({
         .finally(() => { if (!controller.signal.aborted) setLoadingProducts(false); });
     }, search.trim() ? 220 : 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [phase, selectedGroups.join(","), brand, search, productHighlight, priceCode, companyCode, partner.CODPARC, actingSellerId, useLocalProducts, localProducts, browseProducts, showOutOfStock, delegatedOptionsUnavailable, delegatedOrder, productSearchAttempt]);
+  }, [phase, selectedGroups.join(","), brand, search, productHighlight, priceCode, companyCode, partner.CODPARC, actingSellerId, useLocalProducts, localProducts, browseProducts, showOutOfStock, delegatedOptionsUnavailable, delegatedOrder, productSearchAttempt, online]);
 
   const loadMoreProducts = () => {
     const signal = catalogRequestRef.current?.signal;
@@ -5221,7 +5222,7 @@ function NewOrderV2({
               {showOutOfStock && !online && loadedCatalog === null && <p className="product-catalog-note">Faça uma nova carga online para ver também os itens sem estoque.</p>}
               <div className="product-filter-tabs product-highlight-tabs" role="group" aria-label="Destaques dos produtos">
                 <button className={productHighlight === "promotion" ? "active" : ""} onClick={() => setProductHighlight((current) => current === "promotion" ? "" : "promotion")}>Promoções</button><span />
-                <button className={productHighlight === "lastPurchase" ? "active" : ""} onClick={() => setProductHighlight((current) => current === "lastPurchase" ? "" : "lastPurchase")}>Última compra</button><span />
+                <button className={productHighlight === "lastPurchase" ? "active" : ""} onClick={() => setProductHighlight((current) => current === "lastPurchase" ? "" : "lastPurchase")}>Últimas compras</button><span />
                 <button className={productHighlight === "bestSellers" ? "active" : ""} onClick={() => setProductHighlight((current) => current === "bestSellers" ? "" : "bestSellers")}>Mais vendidos</button>
               </div>
               {hasProductFilters && (
@@ -5264,7 +5265,8 @@ function NewOrderV2({
                   <span>{productSearchError}</span><button type="button" className="secondary" onClick={() => setProductSearchAttempt(current => current + 1)}>Tentar novamente</button>
                 </div>
               )}
-              {browseProducts && !delegatedOptionsUnavailable && !loadingProducts && !productSearchError && !products.length && <div className="empty-state">Nenhum produto encontrado.</div>}
+              {!online && productHighlight === "lastPurchase" ? <div className="empty-state">Conecte-se à internet para consultar as compras do cliente.</div> :
+                browseProducts && !delegatedOptionsUnavailable && !loadingProducts && !productSearchError && !products.length && <div className="empty-state">Nenhum produto encontrado.</div>}
             </div>
           </section>
         )}
