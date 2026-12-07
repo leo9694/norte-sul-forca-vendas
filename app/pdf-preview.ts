@@ -42,30 +42,93 @@ function showShareablePdf(tab: Window, blob: Blob, filename: string) {
   const viewport = doc.createElement("meta");
   viewport.name = "viewport";
   viewport.content = "width=device-width, initial-scale=1";
-  doc.head.append(viewport);
-  doc.body.style.cssText = "margin:0;min-height:100dvh;display:flex;flex-direction:column;background:#f2f6f4;color:#174d39;font:15px system-ui,sans-serif";
-  const toolbar = doc.createElement("header");
+  const style = doc.createElement("style");
+  style.textContent = `
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100dvh; color:#16362b; background:#f1f6f3; font:15px system-ui,sans-serif; }
+    .pdf-page { width:min(100%, 900px); margin:auto; padding:24px 16px; }
+    .pdf-card { padding:22px; border:1px solid #d8e7df; border-radius:20px; background:#fff; box-shadow:0 8px 24px #123b2910; }
+    .pdf-heading { display:flex; gap:14px; align-items:center; min-width:0; margin-bottom:20px; }
+    .pdf-mark { flex:none; display:grid; place-items:center; width:46px; height:50px; border-radius:13px; color:#096b48; background:#e6f4ed; font-size:11px; font-weight:800; letter-spacing:.06em; }
+    .pdf-heading div { min-width:0; }
+    h1 { margin:0; font-size:clamp(19px,4.5vw,25px); line-height:1.2; }
+    .pdf-filename { margin:5px 0 0; color:#4e6a5e; font-size:12px; overflow-wrap:anywhere; }
+    .pdf-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+    .pdf-action { min-height:46px; display:flex; align-items:center; justify-content:center; gap:7px; padding:8px; border:1px solid #c3dbce; border-radius:11px; color:#075b3d; background:#f5faf7; font:inherit; font-weight:650; text-decoration:none; text-align:center; cursor:pointer; }
+    .pdf-action svg { flex:none; }
+    .pdf-action:focus-visible { outline:3px solid #1c8c63; outline-offset:2px; }
+    .pdf-primary { border-color:#096b48; background:#096b48; color:white; }
+    .pdf-hint,.pdf-notice { margin:12px 0 0; color:#4e6a5e; font-size:12px; line-height:1.45; }
+    .pdf-notice { padding:10px; border-radius:9px; background:#fff6dd; color:#664704; }
+    .pdf-frame { display:block; width:100%; height:max(65vh,430px); margin-top:14px; border:1px solid #d8e7df; border-radius:14px; background:white; }
+    @media(max-width:600px) {
+      .pdf-page { padding:16px 12px; }
+      .pdf-card { padding:17px; }
+      .pdf-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .pdf-primary { grid-column:1/-1; }
+      .pdf-action { font-size:13px; }
+    }
+  `;
+  doc.head.append(viewport, style);
+  doc.body.style.cssText = "";
+  const page = doc.createElement("main");
+  page.className = "pdf-page";
+  const card = doc.createElement("section");
+  card.className = "pdf-card";
+  card.setAttribute("aria-labelledby", "pdf-title");
+  const heading = doc.createElement("header");
+  heading.className = "pdf-heading";
+  const mark = doc.createElement("span");
+  mark.className = "pdf-mark";
+  mark.textContent = "PDF";
+  mark.setAttribute("aria-hidden", "true");
+  const description = doc.createElement("div");
+  const title = doc.createElement("h1");
+  title.id = "pdf-title";
+  title.textContent = "Relatório do pedido";
+  const name = doc.createElement("p");
+  name.className = "pdf-filename";
+  name.textContent = filename;
+  description.append(title, name);
+  heading.append(mark, description);
+  const toolbar = doc.createElement("div");
+  toolbar.className = "pdf-actions";
+  toolbar.setAttribute("role", "group");
   toolbar.setAttribute("aria-label", "Opções do relatório");
-  toolbar.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;padding:12px;background:#fff;border-bottom:1px solid #dbe7e1";
-  const controlStyle = "padding:10px 12px;border:1px solid #c8dfd3;border-radius:8px;color:#096b48;background:#fff;font:inherit;font-weight:600;text-decoration:none;cursor:pointer";
+  const icon = (path: string) => {
+    const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "17");
+    svg.setAttribute("height", "17");
+    svg.setAttribute("aria-hidden", "true");
+    const stroke = doc.createElementNS(svg.namespaceURI, "path");
+    stroke.setAttribute("d", path);
+    stroke.setAttribute("fill", "none");
+    stroke.setAttribute("stroke", "currentColor");
+    stroke.setAttribute("stroke-width", "1.8");
+    stroke.setAttribute("stroke-linecap", "round");
+    stroke.setAttribute("stroke-linejoin", "round");
+    svg.append(stroke);
+    return svg;
+  };
   const download = doc.createElement("a");
   download.href = url;
   download.download = filename;
-  download.textContent = "Baixar PDF";
-  download.style.cssText = controlStyle;
+  download.className = "pdf-action";
+  download.append(icon("M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"), "Baixar PDF");
   const open = doc.createElement("a");
   open.href = url;
   open.target = "_blank";
   open.rel = "noopener";
-  open.textContent = "Abrir PDF";
-  open.style.cssText = controlStyle;
+  open.className = "pdf-action pdf-primary";
+  open.append(icon("M13 5h6v6m0-6-8 8m6 1v5H5V7h5"), "Abrir PDF");
   const share = doc.createElement("button");
   share.type = "button";
-  share.textContent = "Compartilhar PDF";
-  share.style.cssText = controlStyle + ";background:#096b48;color:white";
+  share.className = "pdf-action";
+  share.append(icon("M12 15V3m-4 4 4-4 4 4M7 11H5v10h14V11h-2"), "Compartilhar PDF");
   const notice = doc.createElement("p");
   notice.setAttribute("role", "status");
-  notice.style.cssText = "margin:0;padding:10px 12px";
+  notice.className = "pdf-notice";
   notice.hidden = true;
   const message = (text: string) => { notice.textContent = text; notice.hidden = false; };
   const shareData = { files: [file] };
@@ -83,16 +146,22 @@ function showShareablePdf(tab: Window, blob: Blob, filename: string) {
       }
     }
   });
-  toolbar.append(share, download, open);
-  doc.body.replaceChildren(toolbar, notice);
-  if (tab.navigator.pdfViewerEnabled !== false) {
+  toolbar.append(open, download, share);
+  card.append(heading, toolbar, notice);
+  page.append(card);
+  doc.body.replaceChildren(page);
+  const mobile = tab.matchMedia?.("(pointer: coarse), (max-width: 600px)").matches;
+  if (!mobile && tab.navigator.pdfViewerEnabled !== false) {
     const preview = doc.createElement("iframe");
     preview.title = "Prévia do PDF do pedido";
     preview.src = url;
-    preview.style.cssText = "flex:1;min-height:70vh;width:100%;border:0";
-    doc.body.append(preview);
+    preview.className = "pdf-frame";
+    page.append(preview);
   } else {
-    message("Use Abrir PDF para visualizar o relatório no leitor do aparelho.");
+    const hint = doc.createElement("p");
+    hint.className = "pdf-hint";
+    hint.textContent = "Abra no leitor do aparelho ou compartilhe o arquivo diretamente.";
+    card.append(hint);
   }
 }
 

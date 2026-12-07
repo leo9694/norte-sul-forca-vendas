@@ -33,7 +33,7 @@ test('a blocked popup returns without allocating a PDF URL', () => {
   assert.equal(open(), null);
 });
 
-test('the order preview downloads and shares only the named PDF file', async () => {
+for (const mobile of [false, true]) test(`the order preview downloads and shares only the named PDF file (mobile: ${mobile})`, async () => {
   const node = () => ({
     style:{}, children:[], listeners:{},
     append(...children) { this.children.push(...children); },
@@ -43,7 +43,8 @@ test('the order preview downloads and shares only the named PDF file', async () 
   });
   const shared=[], revoked=[];
   const tab = { closed:false, opener:{}, addEventListener(name,fn){ this[name]=fn; },
-    document:{createElement:node, body:node(), head:node(), documentElement:node()},
+    matchMedia:()=>({matches:mobile}),
+    document:{createElement:node,createElementNS:node,body:node(),head:node(),documentElement:node()},
     navigator:{canShare:data=>data.files.length===1, share:async data=>shared.push(data)},
     location:{replace:()=>assert.fail('order preview must retain the file actions')},
   };
@@ -52,10 +53,15 @@ test('the order preview downloads and shares only the named PDF file', async () 
     {createObjectURL:()=> 'blob:report', revokeObjectURL:url=>revoked.push(url)},
   );
   open().show(new Blob(['%PDF']), 'pedido-42.pdf');
-  const [toolbar,notice,preview]=tab.document.body.children;
-  const [share,download,openFile]=toolbar.children;
-  assert.equal(preview.src,'blob:report');
-  assert.equal(download.href,preview.src);
+  const [page]=tab.document.body.children;
+  const [card,preview]=page.children;
+  const [,toolbar,notice,hint]=card.children;
+  const [openFile,download,share]=toolbar.children;
+  if (mobile) {
+    assert.equal(preview,undefined);
+    assert.match(hint.textContent,/Abra no leitor/);
+  } else assert.equal(preview.src,'blob:report');
+  assert.equal(download.href,openFile.href);
   assert.equal(download.download,'pedido-42.pdf');
   assert.equal(openFile.target,'_blank');
   await share.listeners.click();
