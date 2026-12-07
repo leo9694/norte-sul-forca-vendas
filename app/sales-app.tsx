@@ -71,7 +71,7 @@ import { loadedOrderCatalog } from './order-catalog';
 import { CatalogScreen } from './catalog-screen';
 import { loadedOrderOptions } from './order-header-options';
 import { APP_REFRESH_PARAM, checkForAppUpdate } from './app-refresh';
-import { fetchOrderPdf, loadOrderPdfEngine, openPdfTab, PdfModuleUnavailable, PDF_POPUP_ERROR } from './pdf-preview';
+import { fetchOrderPdf, loadOrderPdfEngine, openPdfTab, orderReportDate, orderReportFilename, PdfModuleUnavailable, PDF_POPUP_ERROR } from './pdf-preview';
 import {
   getOfflineDrafts,
   getOfflineDraftHistory,
@@ -474,7 +474,7 @@ async function buildOrderReportPdf(draft: OrderDraft, sellerName: string, withRe
   section("I N F O R M A Ç Õ E S   D A   N E G O C I A Ç Ã O");
   const dateBoxX = pageWidth - margin - 72;
   cell(dateBoxX, y, 29, 10, "Data de negociação", "center", true);
-  cell(dateBoxX + 29, y, 43, 10, new Date(draft.updatedAt).toLocaleDateString("pt-BR"), "center");
+  cell(dateBoxX + 29, y, 43, 10, orderReportDate(draft.updatedAt) || "--", "center");
   y += 22;
 
   const headers = withReference
@@ -3305,7 +3305,7 @@ function OrdersScreen({
         };
       }
       tab.show(await buildOrderReportPdf(reportDraftData, sellerNameForDraft(draft), withReference),
-        withReference ? "rascunho-com-codigo-de-barras.pdf" : "rascunho-do-pedido.pdf");
+        orderReportFilename(reportDraftData.partner.NOMEPARC, reportDraftData.updatedAt));
     } catch (err) {
       tab.close();
       if (!(err instanceof DOMException && err.name === "AbortError")) {
@@ -3326,7 +3326,7 @@ function OrdersScreen({
     try {
       const result = await api<{ draft: OrderDraft }>(`/api/sankhya/order-report?nunota=${Number(order.NUNOTA)}`, { cache: "no-store" });
       tab.show(await buildOrderReportPdf(result.draft, result.draft.sellerName || "", withReference),
-        `pedido-${Number(order.NUNOTA)}${withReference ? "-codigo-de-barras" : ""}.pdf`);
+        orderReportFilename(result.draft.partner.NOMEPARC, result.draft.updatedAt));
     } catch (error) {
       tab.close();
       if (!(error instanceof DOMException && error.name === "AbortError")) {

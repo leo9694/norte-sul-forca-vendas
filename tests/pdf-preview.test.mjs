@@ -7,6 +7,13 @@ const file = path => readFile(new URL(path, import.meta.url), 'utf8');
 const source = await file('../app/pdf-preview.ts');
 const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText.replace(/^export /gm, '');
 
+test('the PDF filename uses the customer and the report date in Cuiabá, removing unsafe characters', () => {
+  const name = new Function(code + ';return orderReportFilename;')();
+  assert.equal(name('  Sítio São João / Filial: MT  ', Date.parse('2026-12-08T02:30:00Z')), 'Sítio São João Filial MT - 07-12-2026.pdf');
+  assert.equal(name('...', NaN), 'Cliente - sem data.pdf');
+  assert.match(name('A'.repeat(100), Date.parse('2026-12-08T12:00:00Z')), /^A{58} - 08-12-2026\.pdf$/);
+});
+
 test('opens a safe tab immediately and only navigates after receiving the PDF', () => {
   const events = [], tab = { opener: {}, closed: false, document: { body: { style: {} } }, location: { replace: url => events.push(url) }, close() { this.closed = true; } };
   let cleanup;
@@ -103,6 +110,9 @@ test('orders, dashboards and goals open tabs before async report generation, nev
     const body = bodies.get(name);
     assert.match(body, /const tab = openPdfTab\(\);[\s\S]*tab\.show\(/);
     assert.ok(body.indexOf('openPdfTab()') < body.indexOf('await '), name);
+  }
+  for (const name of ['reportDraft','reportSentOrder']) {
+    assert.match(bodies.get(name), /orderReportFilename\([^,]+\.partner\.NOMEPARC, [^)]+\.updatedAt\)/);
   }
   assert.match(goals, /function openGoalsPdf[^]*?const tab=openPdfTab\(\);[^]*?await import\('jspdf'\)[^]*?tab.show/);
 });

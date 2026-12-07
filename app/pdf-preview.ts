@@ -1,5 +1,21 @@
 export const PDF_POPUP_ERROR = "O navegador bloqueou a nova aba. Permita pop-ups para abrir o PDF.";
 
+export function orderReportDate(timestamp: number) {
+  return Number.isFinite(new Date(timestamp).getTime())
+    ? new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Cuiaba", day: "2-digit", month: "2-digit", year: "numeric" }).format(timestamp)
+    : "";
+}
+
+export function orderReportFilename(customer: string | undefined, timestamp: number) {
+  const name = (customer ?? "").normalize("NFC")
+    .replace(/[<>:"/\\|?*\p{Cc}\p{Cf}]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .replace(/^[ .]+|[ .]+$/g, "");
+  const safeName = [...name].slice(0, 58).join("").replace(/[ .]+$/g, "") || "Cliente";
+  const date = orderReportDate(timestamp).replaceAll("/", "-") || "sem data";
+  return `${safeName} - ${date}.pdf`;
+}
+
 export class PdfModuleUnavailable extends Error {
   constructor(online: boolean) {
     super(online
