@@ -120,11 +120,11 @@ function showShareablePdf(tab: Window, blob: Blob, filename: string) {
   open.href = url;
   open.target = "_blank";
   open.rel = "noopener";
-  open.className = "pdf-action pdf-primary";
+  open.className = "pdf-action";
   open.append(icon("M13 5h6v6m0-6-8 8m6 1v5H5V7h5"), "Abrir PDF");
   const share = doc.createElement("button");
   share.type = "button";
-  share.className = "pdf-action";
+  share.className = "pdf-action pdf-primary";
   share.append(icon("M12 15V3m-4 4 4-4 4 4M7 11H5v10h14V11h-2"), "Compartilhar PDF");
   const notice = doc.createElement("p");
   notice.setAttribute("role", "status");
@@ -146,7 +146,7 @@ function showShareablePdf(tab: Window, blob: Blob, filename: string) {
       }
     }
   });
-  toolbar.append(open, download, share);
+  toolbar.append(share, download, open);
   card.append(heading, toolbar, notice);
   page.append(card);
   doc.body.replaceChildren(page);

@@ -56,7 +56,9 @@ for (const mobile of [false, true]) test(`the order preview downloads and shares
   const [page]=tab.document.body.children;
   const [card,preview]=page.children;
   const [,toolbar,notice,hint]=card.children;
-  const [openFile,download,share]=toolbar.children;
+  const [share,download,openFile]=toolbar.children;
+  assert.equal(share.className,'pdf-action pdf-primary');
+  assert.equal(openFile.className,'pdf-action');
   if (mobile) {
     assert.equal(preview,undefined);
     assert.match(hint.textContent,/Abra no leitor/);
