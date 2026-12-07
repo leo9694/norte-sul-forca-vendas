@@ -2,6 +2,7 @@ import { canAnalyzeOtherSellers, executeQuery as executeSankhyaQuery, requireSes
 import { isConcurrentSankhyaRead, queueSankhyaRead } from "../../_lib/sankhya-read-queue";
 import { priceInheritanceCtes } from "../../_lib/price-inheritance";
 import { invoiceTotalsSql, linkedInvoiceQuery, orderBillingFields } from '../../_lib/order-status';
+import { readAllQueryRows } from "../../_lib/query-pagination";
 
 const numeric = (value: string | null, fallback = 0) => {
   const parsed = Number(value);
@@ -21,7 +22,11 @@ const safeDate = (value: string | null) => {
 
 const DASHBOARD_CACHE_TTL_MS = 90 * 1000;
 const dashboardResponseCache = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
-const queuedReadKinds = new Set(["orders", "dashboard", "dashboardSellers", "generalSales", "generalSalesCompanies", "portfolio", "orderOptions", "products", "productGroups", "productLots"]);
+const queuedReadKinds = new Set(["orders", "dashboard", "dashboardSellers", "generalSales", "generalSalesCompanies", "portfolio", "orderOptions", "products", "productGroups", "productLots", "productPurchases", "purchasedProducts"]);
+
+const customerPurchases = (partner: number, company: number) => `
+  C.CODPARC = ${partner} AND C.CODEMP = ${company}
+  AND C.TIPMOV = 'V' AND C.STATUSNOTA = 'L' AND C.CODTIPOPER <> 10`;
 
 export async function GET(request: Request) {
   try {
@@ -182,6 +187,8 @@ export async function GET(request: Request) {
       "productGroups",
       "products",
       "productLots",
+      "productPurchases",
+      "purchasedProducts",
       "dashboard",
       "dashboardDay",
       "dashboardProducts",
@@ -769,6 +776,45 @@ export async function GET(request: Request) {
       return Response.json({ rows, brands });
     }
 
+    if (kind === "purchasedProducts" || kind === "productPurchases") {
+      const partner = numeric(url.searchParams.get("partner"));
+      const company = numeric(url.searchParams.get("company"));
+      const priceCode = numeric(url.searchParams.get("priceCode"));
+      const product = numeric(url.searchParams.get("product"));
+      if (!partner || !company || !priceCode || (kind === "productPurchases" && !product)) {
+        return Response.json({ error: "Selecione o cliente, a empresa e a tabela." }, { status: 400 });
+      }
+      const [allowed] = await executeQuery(session, `
+        SELECT 1 AUTORIZADO FROM TGFPAR CL
+        JOIN TGFPAEM PE ON PE.CODPARC = CL.CODPARC
+        WHERE CL.CODPARC = ${partner} AND CL.CODVEND = ${dashboardSellerId}
+          AND CL.CLIENTE = 'S' AND CL.ATIVO = 'S'
+          AND PE.CODEMP = ${company} AND PE.CODTAB = ${priceCode} AND ROWNUM = 1
+      `);
+      if (!allowed) return Response.json({ error: "Cliente fora da carteira ou da tabela selecionada." }, { status: 403 });
+      const sales = `FROM TGFCAB C JOIN TGFITE I ON I.NUNOTA = C.NUNOTA
+                      WHERE ${customerPurchases(partner, company)}`;
+      if (kind === "purchasedProducts") {
+        const rows = await readAllQueryRows(sql => executeQuery(session, sql),
+          `SELECT DISTINCT I.CODPROD ${sales} ORDER BY I.CODPROD`);
+        return Response.json({ rows }, { headers: { "Cache-Control": "private, no-store" } });
+      }
+      const pageSize = 15;
+      const firstRow = (Math.max(1, Math.min(numeric(url.searchParams.get("page"), 1), 10000)) - 1) * pageSize + 1;
+      const rows = await executeQuery(session, `
+        SELECT NUNOTA, NUMNOTA, CODTIPOPER, QUANTIDADE, DTNEG FROM (
+          SELECT C.NUNOTA, C.NUMNOTA, C.CODTIPOPER, SUM(I.QTDNEG) QUANTIDADE,
+                 TO_CHAR(C.DTNEG, 'DD/MM/YYYY') DTNEG,
+                 ROW_NUMBER() OVER (ORDER BY C.DTNEG DESC NULLS LAST, C.NUNOTA DESC) PAGE_ROW
+            ${sales} AND I.CODPROD = ${product}
+           GROUP BY C.NUNOTA, C.NUMNOTA, C.CODTIPOPER, C.DTNEG
+        ) WHERE PAGE_ROW BETWEEN ${firstRow} AND ${firstRow + pageSize}
+        ORDER BY PAGE_ROW
+      `);
+      return Response.json({ rows: rows.slice(0, pageSize), hasMore: rows.length > pageSize },
+        { headers: { "Cache-Control": "private, no-store" } });
+    }
+
     if (kind === "productLots") {
       const partner = numeric(url.searchParams.get("partner"));
       const priceCode = numeric(url.searchParams.get("priceCode"));
@@ -841,10 +887,7 @@ export async function GET(request: Request) {
               SELECT I.CODPROD
                 FROM TGFCAB C
                 JOIN TGFITE I ON I.NUNOTA = C.NUNOTA
-               WHERE C.CODPARC = ${partner}
-                 AND C.CODEMP = ${company}
-                 AND C.TIPMOV = 'V' AND C.STATUSNOTA = 'L'
-                 AND C.CODTIPOPER <> 10
+               WHERE ${customerPurchases(partner, company)}
             )`
           : "";
       const productOrder = highlight === "bestSellers"

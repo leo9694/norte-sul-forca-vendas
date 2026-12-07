@@ -5,10 +5,11 @@ import ts from 'typescript';
 import { loadedOrderCatalog } from '../app/order-catalog.ts';
 import { queueSankhyaRead } from '../app/api/_lib/sankhya-read-queue.ts';
 import { priceInheritanceCtes } from '../app/api/_lib/price-inheritance.ts';
+import { readAllQueryRows } from '../app/api/_lib/query-pagination.ts';
 
 const source=await readFile(new URL('../app/api/sankhya/data/route.ts',import.meta.url),'utf8');
 const js=ts.transpileModule(source.replace(/^import[^\n]+\n/gm,''),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText.replace(/export /g,'');
-const route = (...args) => new Function('requireSession','executeSankhyaQuery','priceInheritanceCtes','canAnalyzeOtherSellers','isConcurrentSankhyaRead','queueSankhyaRead',js+';return GET;')(...args, () => false, queueSankhyaRead);
+const route = (...args) => new Function('requireSession','executeSankhyaQuery','priceInheritanceCtes','canAnalyzeOtherSellers','isConcurrentSankhyaRead','queueSankhyaRead','readAllQueryRows',js+';return GET;')(...args, () => false, queueSankhyaRead, readAllQueryRows);
 
 test('opt-in catalog includes products without stock or prices, keeps customer scope and paginates',async()=>{
   const queries=[];
@@ -63,11 +64,35 @@ test('Últimas compras includes the entire confirmed purchase history of the sel
   assert.equal(response.status,200);
   assert.deepEqual(await response.json(),{rows:[{CODPROD:1010,DISPONIVEL:0}],hasMore:true});
   const [sql]=queries;
-  assert.match(sql,/P\.CODPROD IN \([\s\S]*C\.CODPARC = 100\s+AND C\.CODEMP = 2\s+AND C\.TIPMOV = 'V' AND C\.STATUSNOTA = 'L'\s+AND C\.CODTIPOPER <> 10/);
+  assert.match(sql,/P\.CODPROD IN \([\s\S]*C\.CODPARC = 100\s+AND C\.CODEMP = 2\s+AND C\.TIPMOV = 'V' AND C\.STATUSNOTA = 'L' AND C\.CODTIPOPER <> 10/);
   assert.doesNotMatch(sql,/DTNEG|ADD_MONTHS/);
   assert.match(sql,/PE\.CODEMP = 2[\s\S]*PE\.CODTAB = 4[\s\S]*CL\.CODVEND = 7/);
   assert.match(sql,/LEFT JOIN ESTOQUE E[\s\S]*LEFT JOIN PRECOS PR/);
   assert.match(sql,/PAGE_ROW BETWEEN 2 AND 3/);
+});
+
+test('purchase badges and note details require a matching customer, seller, company and table', async ()=>{
+  const queries=[];
+  let allowed=false;
+  const get=route(async()=>({sellerId:7}),async(_session,sql)=>{
+    queries.push(sql);
+    if(sql.includes('1 AUTORIZADO'))return allowed?[{AUTORIZADO:1}]:[];
+    if(sql.includes('COUNT(*) FV_TOTAL'))return [{FV_TOTAL:1}];
+    if(sql.includes('FV_ROW_NUMBER'))return [{CODPROD:1010,FV_ROW_NUMBER:1}];
+    return [{NUNOTA:55,NUMNOTA:32,CODTIPOPER:35,QUANTIDADE:12,DTNEG:'01/12/2026'}];
+  },priceInheritanceCtes,async()=>false);
+  const getKind=(kind,extra='')=>get(new Request(`http://local?kind=${kind}&partner=100&company=2&priceCode=4${extra}`));
+  assert.equal((await getKind('productPurchases','&product=1010')).status,403);
+  assert.equal(queries.length,1);
+  assert.match(queries[0],/CL\.CODPARC = 100 AND CL\.CODVEND = 7[\s\S]*PE\.CODEMP = 2 AND PE\.CODTAB = 4/);
+  allowed=true;
+  assert.deepEqual(await (await getKind('purchasedProducts')).json(),{rows:[{CODPROD:1010}]});
+  assert.match(queries.at(-1),/SELECT DISTINCT I\.CODPROD[\s\S]*C\.CODPARC = 100 AND C\.CODEMP = 2/);
+  const history=await (await getKind('productPurchases','&product=1010&page=2')).json();
+  assert.equal(history.rows[0].NUMNOTA,32);
+  assert.equal(history.hasMore,false);
+  assert.match(queries.at(-1),/SUM\(I\.QTDNEG\)[\s\S]*AND I\.CODPROD = 1010[\s\S]*GROUP BY C\.NUNOTA[\s\S]*PAGE_ROW BETWEEN 16 AND 31/);
+  assert.equal((await getKind('purchasedProducts','&seller=9')).status,403);
 });
 
 test('loaded catalog combines active products with the selected company stock and table price',()=>{

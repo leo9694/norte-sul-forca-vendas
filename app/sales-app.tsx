@@ -117,6 +117,7 @@ type ProductLot = ApiRow & {
   RESERVADO: number;
   DISPONIVEL: number;
 };
+type ProductPurchase = { NUNOTA: number; NUMNOTA: number | null; CODTIPOPER: number; QUANTIDADE: number; DTNEG: string };
 type CartItem = Product & { quantity: number; adjustmentPercent?: number; promotionId?: number; promotionalPrice?: number; promotionError?: string };
 type PriceTable = { CODEMP?: number; CODTAB: number; NOMETAB: string };
 type OrderPriceResult = { company: number; priceCode: number; priceName: string; rows: ApiRow[] };
@@ -4404,7 +4405,44 @@ function NewOrderV2({
   const [productLots, setProductLots] = useState<ProductLot[]>([]);
   const [loadingProductLots, setLoadingProductLots] = useState(false);
   const [productLotsError, setProductLotsError] = useState("");
+  const [purchasedProducts, setPurchasedProducts] = useState<{ key: string; codes: Set<number> } | null>(null);
+  const [purchasePage, setPurchasePage] = useState(1);
+  const [purchaseHistory, setPurchaseHistory] = useState<{ key: string; rows: ProductPurchase[]; hasMore: boolean; error?: string } | null>(null);
+  const [purchaseAttempt, setPurchaseAttempt] = useState(0);
   const productLoadMoreRef = useRef<HTMLDivElement>(null);
+
+  const purchaseScope = new URLSearchParams({
+    partner: String(partner.CODPARC), company: String(companyCode), priceCode: String(priceCode), seller: String(actingSellerId),
+  }).toString();
+  const badgesKey = online && phase === "products" && companyCode && priceCode ? purchaseScope : "";
+  const requestBadges = !!products.length && !!badgesKey && purchasedProducts?.key !== badgesKey;
+  const historyKey = badgesKey && productDetails
+    ? `${purchaseScope}&product=${productDetails.CODPROD}&page=${purchasePage}` : "";
+  const activePurchaseHistory = historyKey && purchaseHistory?.key === historyKey ? purchaseHistory : null;
+
+  useEffect(() => {
+    if (!requestBadges) return;
+    const controller = new AbortController();
+    api<{ rows: { CODPROD: number }[] }>(`/api/sankhya/data?kind=purchasedProducts&${badgesKey}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]) })
+      .then(({ rows }) => {
+        if (!controller.signal.aborted) setPurchasedProducts({ key: badgesKey, codes: new Set(rows.map(row => Number(row.CODPROD))) });
+      })
+      .catch(() => { if (!controller.signal.aborted) setPurchasedProducts(null); });
+    return () => controller.abort();
+  }, [badgesKey, requestBadges]);
+
+  useEffect(() => {
+    if (!historyKey) return;
+    const controller = new AbortController();
+    api<{ rows: ProductPurchase[]; hasMore: boolean }>(`/api/sankhya/data?kind=productPurchases&${historyKey}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]) })
+      .then(result => {
+        if (!controller.signal.aborted) setPurchaseHistory({ key: historyKey, ...result });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPurchaseHistory({ key: historyKey, rows: [], hasMore: false, error: "Não foi possível consultar as compras." });
+      });
+    return () => controller.abort();
+  }, [historyKey, purchaseAttempt]);
 
   const selectedTable = tables.find((table) => Number(table.CODTAB) === priceCode);
   const selectedCompany = companies.find((company) => Number(company.CODEMP) === companyCode);
@@ -4916,6 +4954,8 @@ function NewOrderV2({
   const removeCartItem = (index: number) => setCart(current => current.filter((_, rowIndex) => rowIndex !== index));
 
   const openProductDetails = (product: Product) => {
+    setPurchaseHistory(null);
+    setPurchasePage(1);
     setProductDetails(product);
     setProductLots([]);
     setProductLotsError("");
@@ -5245,8 +5285,12 @@ function NewOrderV2({
                     <article key={product.CODPROD} className={quantityOf(product) ? "selected" : ""}>
                       <button className="product-icon product-image-button" onClick={() => setProductImagePreview(product)} aria-label={`Ampliar imagem de ${product.DESCRPROD}`}><Sprout size={22} /><img src={productImageUrl(product)} alt="" onError={(event) => event.currentTarget.remove()} /></button>
                       <div className="product-info">
-                        <button type="button" className="product-name-button" onClick={() => openProductDetails(product)} title={`Ver detalhes de ${product.DESCRPROD}`}><strong>{product.DESCRPROD}</strong></button>
-                        <small>Cód. {product.CODPROD}{product.MARCA && product.MARCA !== "SEM MARCA" ? ` · ${product.MARCA}` : ""}</small>
+                        <button type="button" className="product-name-button" onClick={() => openProductDetails(product)} title={`Ver detalhes de ${product.DESCRPROD}`}><strong>{product.CODPROD} - {product.DESCRPROD}</strong></button>
+                        <div className="product-brand-row">
+                          {product.MARCA && product.MARCA !== "SEM MARCA" && <small>{product.MARCA}</small>}
+                          {badgesKey && purchasedProducts?.key === badgesKey && purchasedProducts.codes.has(Number(product.CODPROD)) &&
+                            <span className="product-purchased-badge">Já comprado</span>}
+                        </div>
                         {inStock ? <span className="product-stock"><PackageCheck size={13} aria-hidden="true" /><strong>{Number(product.DISPONIVEL).toLocaleString("pt-BR")}</strong> disponíveis</span> : <span className="product-stock out-of-stock">Sem estoque</span>}
                       </div>
                       <div className="product-price">{hasPrice ? <>
@@ -5406,12 +5450,12 @@ function NewOrderV2({
       )}
 
       {productDetails && (
-        <div className="modal-backdrop product-details-backdrop" role="dialog" aria-modal="true" aria-label={`Lotes de ${productDetails.DESCRPROD}`} onClick={(event) => { if (event.target === event.currentTarget) setProductDetails(null); }}>
+        <div className="modal-backdrop product-details-backdrop" role="dialog" aria-modal="true" aria-label={`Detalhes de ${productDetails.DESCRPROD}`} onClick={(event) => { if (event.target === event.currentTarget) setProductDetails(null); }}>
           <section className="product-details-modal">
             <button className="modal-close" onClick={() => setProductDetails(null)} aria-label="Fechar detalhes"><X size={20} /></button>
             <div className="product-details-hero">
               <button className="product-details-image" onClick={() => { setProductImagePreview(productDetails); setProductDetails(null); }} aria-label={`Ampliar imagem de ${productDetails.DESCRPROD}`}><Sprout size={28} /><img src={productImageUrl(productDetails)} alt="" onError={(event) => event.currentTarget.remove()} /></button>
-              <header><span className="eyebrow">Detalhes do produto</span><h2>{productDetails.DESCRPROD}</h2><p>Cód. {productDetails.CODPROD} · {productDetails.CODVOL}{productLots[0]?.REFERENCIA ? ` · Ref. ${productLots[0].REFERENCIA}` : ""}</p><strong className="product-details-price">{Number(productDetails.VLRVENDA) > 0 ? <>{money(adjustedUnitPrice(promotionalProduct(productDetails)))} <small>por {productDetails.CODVOL}{promotionalProduct(productDetails).promotionId ? ' · Promoção' : ''}</small></> : "Sem preço na tabela"}</strong></header>
+              <header><span className="eyebrow">Detalhes do produto</span><h2>{productDetails.CODPROD} - {productDetails.DESCRPROD}</h2><p>{productDetails.CODVOL}{productLots[0]?.REFERENCIA ? ` · Ref. ${productLots[0].REFERENCIA}` : ""}</p><strong className="product-details-price">{Number(productDetails.VLRVENDA) > 0 ? <>{money(adjustedUnitPrice(promotionalProduct(productDetails)))} <small>por {productDetails.CODVOL}{promotionalProduct(productDetails).promotionId ? ' · Promoção' : ''}</small></> : "Sem preço na tabela"}</strong></header>
             </div>
             <div className="product-details-summary">
               <div className="product-details-total"><PackageCheck size={20} /><span><small>Quantidade total disponível</small>{Number(productDetails.DISPONIVEL) > 0 ? <strong>{Number(productDetails.DISPONIVEL).toLocaleString("pt-BR")} {productDetails.CODVOL}</strong> : <strong className="out-of-stock">Sem estoque</strong>}</span></div>
@@ -5433,6 +5477,27 @@ function NewOrderV2({
                 {!productLots.length && <div className="empty-state">Nenhum lote disponível.</div>}
               </div>
             )}
+            <section className="product-purchase-history" aria-label="Compras deste cliente">
+              <h3>Compras deste cliente</h3>
+              {!online ? <p>Conecte-se à internet para consultar o histórico.</p> :
+                !activePurchaseHistory ? <p role="status">Consultando compras…</p> :
+                activePurchaseHistory.error ? <p role="alert">{activePurchaseHistory.error} <button type="button" className="secondary" onClick={() => {
+                  setPurchaseHistory(null); setPurchaseAttempt(value => value + 1);
+                }}>Tentar novamente</button></p> :
+                !activePurchaseHistory.rows.length ? <p>Nenhuma compra deste produto nesta empresa.</p> :
+                <table>
+                  <thead><tr><th scope="col">TOP</th><th scope="col">Nº nota</th><th scope="col">Qtd.</th><th scope="col">Data da compra</th></tr></thead>
+                  <tbody>{activePurchaseHistory.rows.map(row => <tr key={row.NUNOTA}>
+                    <td>{row.CODTIPOPER}</td><td>{Number(row.NUMNOTA) > 0 ? row.NUMNOTA : row.NUNOTA}</td>
+                    <td>{Number(row.QUANTIDADE).toLocaleString("pt-BR")}</td><td>{row.DTNEG || "—"}</td>
+                  </tr>)}</tbody>
+                </table>}
+              {(purchasePage > 1 || activePurchaseHistory?.hasMore) && <div className="product-history-pagination">
+                <button type="button" className="secondary" disabled={purchasePage <= 1} onClick={() => setPurchasePage(page => page - 1)}>Anterior</button>
+                <small>Página {purchasePage}</small>
+                <button type="button" className="secondary" disabled={!activePurchaseHistory?.hasMore} onClick={() => setPurchasePage(page => page + 1)}>Próxima</button>
+              </div>}
+            </section>
           </section>
         </div>
       )}
