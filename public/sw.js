@@ -36,18 +36,22 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
-  if (event.request.method !== "GET" || new URL(event.request.url).pathname.startsWith("/api/")) return;
+  const url = new URL(event.request.url);
+  if (event.request.method !== "GET" || url.pathname.startsWith("/api/")) return;
   if (event.request.cache === "no-store" && event.request.mode !== "navigate") return;
+  const immutableAsset = url.origin === self.location.origin &&
+    /^\/assets\/[^/]+-[\w-]{8}\.(?:js|css|mjs)$/.test(url.pathname);
   event.respondWith((async () => {
+    const cachedAsset = immutableAsset ? await caches.match(event.request).catch(() => undefined) : undefined;
+    if (cachedAsset) return cachedAsset;
     try {
       const response = await fetch(event.request, event.request.mode === "navigate" ? { cache: "no-cache" } : undefined);
       if (response.ok) {
-        const cache = await caches.open(CACHE);
-        await cache.put(event.request, response.clone());
+        await caches.open(CACHE).then(cache => cache.put(event.request, response.clone())).catch(() => {});
       }
       return response;
     } catch {
-      const cached = await caches.match(event.request);
+      const cached = await caches.match(event.request).catch(() => undefined);
       if (cached) return cached;
       if (event.request.mode === "navigate") {
         const appShell = await caches.match("/");

@@ -71,7 +71,7 @@ import { loadedOrderCatalog } from './order-catalog';
 import { CatalogScreen } from './catalog-screen';
 import { loadedOrderOptions } from './order-header-options';
 import { APP_REFRESH_PARAM, checkForAppUpdate } from './app-refresh';
-import { fetchOrderPdf, openPdfTab, PDF_POPUP_ERROR } from './pdf-preview';
+import { fetchOrderPdf, loadOrderPdfEngine, openPdfTab, PdfModuleUnavailable, PDF_POPUP_ERROR } from './pdf-preview';
 import {
   getOfflineDrafts,
   getOfflineDraftHistory,
@@ -380,7 +380,7 @@ async function imageDataUrl(url: string) {
 }
 
 async function buildOrderReportPdf(draft: OrderDraft, sellerName: string, withReference = false) {
-  const { jsPDF } = await import("jspdf");
+  const { jsPDF } = await loadOrderPdfEngine();
   const pdf = new jsPDF({ unit: "mm", format: "letter", orientation: "portrait" });
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
@@ -3188,12 +3188,18 @@ function OrdersScreen({
   const [draftSendError, setDraftSendError] = useState("");
   const [reportingDraftKey, setReportingDraftKey] = useState<string | null>(null);
   const [draftReportError, setDraftReportError] = useState("");
+  const [draftReportNeedsRefresh, setDraftReportNeedsRefresh] = useState(false);
   const [openingOrderDocument, setOpeningOrderDocument] = useState<string | null>(null);
   const [orderDocumentError, setOrderDocumentError] = useState("");
   const [duplicateSource, setDuplicateSource] = useState<OrderDraft | null>(null);
   const [loadingDuplicate, setLoadingDuplicate] = useState(false);
   const [duplicateError, setDuplicateError] = useState("");
   const duplicateLoadingRef = useRef(false);
+  useEffect(() => {
+    if (!online || !navigator.serviceWorker?.controller) return;
+    const timer = window.setTimeout(() => { void loadOrderPdfEngine().catch(() => {}); }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [online]);
   const duplicateSentOrder = async (order: ApiRow) => {
     if (duplicateLoadingRef.current || !online) return;
     duplicateLoadingRef.current = true;
@@ -3265,6 +3271,7 @@ function OrdersScreen({
     }
   };
   const reportDraft = async (draft: OrderDraft, withReference = false) => {
+    setDraftReportNeedsRefresh(false);
     const tab = openPdfTab();
     if (!tab) { setDraftReportError(PDF_POPUP_ERROR); return; }
     const reportKey = `${draft.id}:${withReference ? "barcode" : "standard"}`;
@@ -3297,10 +3304,12 @@ function OrdersScreen({
           })),
         };
       }
-      tab.show(await buildOrderReportPdf(reportDraftData, sellerNameForDraft(draft), withReference));
+      tab.show(await buildOrderReportPdf(reportDraftData, sellerNameForDraft(draft), withReference),
+        withReference ? "rascunho-com-codigo-de-barras.pdf" : "rascunho-do-pedido.pdf");
     } catch (err) {
       tab.close();
       if (!(err instanceof DOMException && err.name === "AbortError")) {
+        setDraftReportNeedsRefresh(err instanceof PdfModuleUnavailable);
         setDraftReportError(err instanceof Error ? err.message : "Não foi possível gerar o relatório.");
       }
     } finally {
@@ -3308,6 +3317,7 @@ function OrdersScreen({
     }
   };
   const reportSentOrder = async (order: ApiRow, withReference = false) => {
+    setDraftReportNeedsRefresh(false);
     setDraftMenuId(null);
     const tab = openPdfTab();
     if (!tab) { setDraftReportError(PDF_POPUP_ERROR); return; }
@@ -3315,10 +3325,12 @@ function OrdersScreen({
     setReportingDraftKey(`pedido-${order.NUNOTA}`);
     try {
       const result = await api<{ draft: OrderDraft }>(`/api/sankhya/order-report?nunota=${Number(order.NUNOTA)}`, { cache: "no-store" });
-      tab.show(await buildOrderReportPdf(result.draft, result.draft.sellerName || "", withReference));
+      tab.show(await buildOrderReportPdf(result.draft, result.draft.sellerName || "", withReference),
+        `pedido-${Number(order.NUNOTA)}${withReference ? "-codigo-de-barras" : ""}.pdf`);
     } catch (error) {
       tab.close();
       if (!(error instanceof DOMException && error.name === "AbortError")) {
+        setDraftReportNeedsRefresh(error instanceof PdfModuleUnavailable);
         setDraftReportError(error instanceof Error ? error.message : "Não foi possível gerar o relatório.");
       }
     } finally {
@@ -3401,7 +3413,10 @@ function OrdersScreen({
         ))}
       </div>
 
-      {draftReportError && <div className="global-error" role="alert">{draftReportError}</div>}
+      {draftReportError && <div className="global-error" role="alert">
+        {draftReportError}
+        {draftReportNeedsRefresh && online && <button type="button" className="secondary" onClick={() => window.location.reload()}>Atualizar app</button>}
+      </div>}
       {orderDocumentError && <div className="global-error" role="alert">{orderDocumentError}</div>}
       {loadingDuplicate && <p className="client-detail-status" role="status"><LoaderCircle size={17} className="spin" /> Carregando pedido para duplicar…</p>}
       {duplicateError && <div className="global-error" role="alert">{duplicateError}</div>}

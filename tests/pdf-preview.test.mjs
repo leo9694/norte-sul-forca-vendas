@@ -33,6 +33,54 @@ test('a blocked popup returns without allocating a PDF URL', () => {
   assert.equal(open(), null);
 });
 
+test('the order preview downloads and shares only the named PDF file', async () => {
+  const node = () => ({
+    style:{}, children:[], listeners:{},
+    append(...children) { this.children.push(...children); },
+    replaceChildren(...children) { this.children=children; },
+    addEventListener(name, fn) { this.listeners[name]=fn; },
+    setAttribute() {},
+  });
+  const shared=[], revoked=[];
+  const tab = { closed:false, opener:{}, addEventListener(name,fn){ this[name]=fn; },
+    document:{createElement:node, body:node(), head:node(), documentElement:node()},
+    navigator:{canShare:data=>data.files.length===1, share:async data=>shared.push(data)},
+    location:{replace:()=>assert.fail('order preview must retain the file actions')},
+  };
+  const open = new Function('window', 'URL', code + ';return openPdfTab;')(
+    {open:()=>tab},
+    {createObjectURL:()=> 'blob:report', revokeObjectURL:url=>revoked.push(url)},
+  );
+  open().show(new Blob(['%PDF']), 'pedido-42.pdf');
+  const [toolbar,notice,preview]=tab.document.body.children;
+  const [share,download,openFile]=toolbar.children;
+  assert.equal(preview.src,'blob:report');
+  assert.equal(download.href,preview.src);
+  assert.equal(download.download,'pedido-42.pdf');
+  assert.equal(openFile.target,'_blank');
+  await share.listeners.click();
+  assert.deepEqual(Object.keys(shared[0]),['files']);
+  const [file]=shared[0].files;
+  assert.equal(file.name,'pedido-42.pdf');
+  assert.equal(file.type,'application/pdf');
+  assert.equal(await file.text(),'%PDF');
+  tab.navigator.canShare=()=>false;
+  await share.listeners.click();
+  assert.match(notice.textContent,/Baixe o PDF/);
+  assert.equal(shared.length,1);
+  tab.pagehide({persisted:false});
+  assert.deepEqual(revoked,['blob:report']);
+});
+
+test('a missing PDF module reports recovery in Portuguese without exposing the asset URL', async () => {
+  const makeLoader = online => new Function('navigator', code + ';return loadOrderPdfEngine;')({ onLine: online });
+  const failed = async () => { throw new TypeError('Failed to fetch dynamically imported module: /assets/jspdf-oldhash1.js'); };
+  await assert.rejects(makeLoader(true)(failed), { message: 'Não foi possível carregar o módulo do PDF. Atualize o app e abra o relatório novamente.' });
+  await assert.rejects(makeLoader(false)(failed), { message: 'Conecte-se à internet para carregar o módulo do PDF.' });
+  const engine = { jsPDF: () => {} };
+  assert.equal(await makeLoader(true)(async () => engine), engine);
+});
+
 test('orders, dashboards and goals open tabs before async report generation, never calling share', async () => {
   const [sales, goals] = await Promise.all([file('../app/sales-app.tsx'), file('../app/goals-export.ts')]);
   assert.doesNotMatch(sales, /navigator\.(?:share|canShare)/);

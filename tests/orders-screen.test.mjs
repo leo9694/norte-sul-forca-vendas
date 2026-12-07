@@ -21,15 +21,20 @@ const props={
   online:true,currentSellerId:1,currentSellerName:'Representante 01',loading:false,canAnalyzeSellers:false,sellers:[],selectedSellerId:1,appliedFrom:'2026-11-01',appliedTo:'2026-11-26',
 };
 const money=value=>value.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-export function renderOrders(overrides={},filter='Todos',withPeriod=false,menu=null){
+export function renderOrders(overrides={},filter='Todos',withPeriod=false,menu=null, pdfFailure=false){
   let hook=0;
-  const bindings={Barcode,CalendarDays,CheckCircle2,ChevronRight,CircleDollarSign,Copy,FileText,LoaderCircle,MoreVertical,Plus,Search,Send,X,...status,React,useRef:React.useRef,useId:React.useId,useLayoutEffect:React.useLayoutEffect,
-    useState:initial=>React.useState(++hook===2?filter:hook===3?withPeriod:hook===6?menu:initial),
+  const bindings={Barcode,CalendarDays,CheckCircle2,ChevronRight,CircleDollarSign,Copy,FileText,LoaderCircle,MoreVertical,Plus,Search,Send,X,...status,React,useRef:React.useRef,useId:React.useId,useLayoutEffect:React.useLayoutEffect,useEffect:React.useEffect,
+    useState:initial=>React.useState(++hook===2?filter:hook===3?withPeriod:hook===6?menu:pdfFailure&&hook===12?'Não foi possível carregar o módulo do PDF.':pdfFailure&&hook===13?true:initial),
     BrandMark:()=>null,currentMonthStart:()=> '2026-11-01',inputDate:()=> '2026-11-26',
     sankhyaDate:value=>value||'—',cartTotal:()=>120,money};
   const Component=new Function(...Object.keys(bindings),code+';return OrdersScreen;')(...Object.values(bindings));
   return renderToStaticMarkup(React.createElement(Component,{...props,...overrides}));
 }
+
+test('a PDF module failure offers an app reload only while online',()=>{
+  assert.match(renderOrders({},'Todos',false,null,true),/Não foi possível carregar o módulo do PDF\.[\s\S]*Atualizar app/);
+  assert.doesNotMatch(renderOrders({online:false},'Todos',false,null,true),/Atualizar app/);
+});
 
 test('orders keep draft and sent actions separate and only expose available invoices and slips',()=>{
   const html=renderOrders();
