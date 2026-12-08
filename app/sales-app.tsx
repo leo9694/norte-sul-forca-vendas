@@ -71,7 +71,7 @@ import { loadedOrderCatalog } from './order-catalog';
 import { CatalogScreen } from './catalog-screen';
 import { loadedOrderOptions } from './order-header-options';
 import { APP_REFRESH_PARAM, checkForAppUpdate } from './app-refresh';
-import { fetchOrderPdf, loadOrderPdfEngine, openPdfTab, orderReportDate, orderReportFilename, PdfModuleUnavailable, PDF_POPUP_ERROR } from './pdf-preview';
+import { fetchOrderPdf, loadOrderPdfEngine, openOrderReportPreview, openPdfTab, orderReportDate, orderReportFilename, PdfModuleUnavailable, PDF_POPUP_ERROR } from './pdf-preview';
 import {
   getOfflineDrafts,
   getOfflineDraftHistory,
@@ -3272,12 +3272,12 @@ function OrdersScreen({
   };
   const reportDraft = async (draft: OrderDraft, withReference = false) => {
     setDraftReportNeedsRefresh(false);
-    const tab = openPdfTab();
-    if (!tab) { setDraftReportError(PDF_POPUP_ERROR); return; }
+    let tab: ReturnType<typeof openOrderReportPreview> | undefined;
     const reportKey = `${draft.id}:${withReference ? "barcode" : "standard"}`;
     setReportingDraftKey(reportKey);
     setDraftReportError("");
     try {
+      tab = openOrderReportPreview();
       let reportDraftData = draft;
       if (withReference) {
         const references = new Map<number, string>();
@@ -3307,11 +3307,11 @@ function OrdersScreen({
       tab.show(await buildOrderReportPdf(reportDraftData, sellerNameForDraft(draft), withReference),
         orderReportFilename(reportDraftData.partner.NOMEPARC, reportDraftData.updatedAt));
     } catch (err) {
-      tab.close();
-      if (!(err instanceof DOMException && err.name === "AbortError")) {
-        setDraftReportNeedsRefresh(err instanceof PdfModuleUnavailable);
-        setDraftReportError(err instanceof Error ? err.message : "Não foi possível gerar o relatório.");
-      }
+      tab?.close();
+      setDraftReportNeedsRefresh(err instanceof PdfModuleUnavailable);
+      setDraftReportError(err instanceof DOMException && err.name === "AbortError"
+        ? "A geração do PDF foi interrompida. Tente abrir o relatório novamente."
+        : err instanceof Error ? err.message : "Não foi possível gerar o relatório.");
     } finally {
       setReportingDraftKey(null);
     }
@@ -3319,20 +3319,20 @@ function OrdersScreen({
   const reportSentOrder = async (order: ApiRow, withReference = false) => {
     setDraftReportNeedsRefresh(false);
     setDraftMenuId(null);
-    const tab = openPdfTab();
-    if (!tab) { setDraftReportError(PDF_POPUP_ERROR); return; }
+    let tab: ReturnType<typeof openOrderReportPreview> | undefined;
     setDraftReportError("");
     setReportingDraftKey(`pedido-${order.NUNOTA}`);
     try {
+      tab = openOrderReportPreview();
       const result = await api<{ draft: OrderDraft }>(`/api/sankhya/order-report?nunota=${Number(order.NUNOTA)}`, { cache: "no-store" });
       tab.show(await buildOrderReportPdf(result.draft, result.draft.sellerName || "", withReference),
         orderReportFilename(result.draft.partner.NOMEPARC, result.draft.updatedAt));
     } catch (error) {
-      tab.close();
-      if (!(error instanceof DOMException && error.name === "AbortError")) {
-        setDraftReportNeedsRefresh(error instanceof PdfModuleUnavailable);
-        setDraftReportError(error instanceof Error ? error.message : "Não foi possível gerar o relatório.");
-      }
+      tab?.close();
+      setDraftReportNeedsRefresh(error instanceof PdfModuleUnavailable);
+      setDraftReportError(error instanceof DOMException && error.name === "AbortError"
+        ? "A geração do PDF foi interrompida. Tente abrir o relatório novamente."
+        : error instanceof Error ? error.message : "Não foi possível gerar o relatório.");
     } finally {
       setReportingDraftKey(null);
     }

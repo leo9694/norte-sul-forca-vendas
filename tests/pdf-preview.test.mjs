@@ -40,6 +40,30 @@ test('a blocked popup returns without allocating a PDF URL', () => {
   assert.equal(open(), null);
 });
 
+test('order reports open inside the app on mobile and when a desktop popup is blocked', () => {
+  for (const mobile of [true, false]) {
+    let popupAttempts = 0, removed = false, close;
+    const dialog = {
+      style: {}, setAttribute() {}, append() {},
+      showModal() { this.open = true; },
+      close() { this.open = false; close(); },
+      addEventListener(name, handler) { assert.equal(name, 'close'); close = handler; },
+      remove() { removed = true; },
+    };
+    const doc = { createElement: tag => tag === 'dialog' ? dialog : { style: {}, setAttribute() {}, addEventListener() {}, append() {} },
+      body: { append: child => assert.equal(child, dialog) } };
+    const open = new Function('window', 'document', code + ';return openOrderReportPreview;')({
+      navigator: {}, matchMedia: () => ({ matches: mobile }),
+      open: () => { popupAttempts++; return null; },
+    }, doc);
+    const preview = open();
+    assert.equal(dialog.open, true);
+    assert.equal(popupAttempts, mobile ? 0 : 1);
+    preview.close();
+    assert.equal(removed, true);
+  }
+});
+
 for (const mobile of [false, true]) test(`the order preview downloads and shares only the named PDF file (mobile: ${mobile})`, async () => {
   const node = () => ({
     style:{}, children:[], listeners:{},
@@ -54,6 +78,7 @@ for (const mobile of [false, true]) test(`the order preview downloads and shares
     document:{createElement:node,createElementNS:node,body:node(),head:node(),documentElement:node()},
     navigator:{canShare:data=>data.files.length===1, share:async data=>shared.push(data)},
     location:{replace:()=>assert.fail('order preview must retain the file actions')},
+    open:()=>null,
   };
   const open = new Function('window', 'URL', code + ';return openPdfTab;')(
     {open:()=>tab},
@@ -70,15 +95,28 @@ for (const mobile of [false, true]) test(`the order preview downloads and shares
     assert.equal(preview,undefined);
     assert.match(hint.textContent,/Abra no leitor/);
   } else assert.equal(preview.src,'blob:report');
-  assert.equal(download.href,openFile.href);
+  assert.equal(download.href,'blob:report');
   assert.equal(download.download,'pedido-42.pdf');
-  assert.equal(openFile.target,'_blank');
+  openFile.listeners.click();
+  assert.match(notice.textContent,/bloqueou a abertura/);
+  let openedUrl;
+  const reader={opener:tab,location:{replace:url=>{openedUrl=url;}}};
+  tab.open=()=>reader;
+  openFile.listeners.click();
+  assert.equal(reader.opener,null);
+  assert.equal(openedUrl,download.href);
   await share.listeners.click();
   assert.deepEqual(Object.keys(shared[0]),['files']);
   const [file]=shared[0].files;
   assert.equal(file.name,'pedido-42.pdf');
   assert.equal(file.type,'application/pdf');
   assert.equal(await file.text(),'%PDF');
+  tab.navigator.share=async()=>{throw new DOMException('Denied','NotAllowedError');};
+  await share.listeners.click();
+  assert.match(notice.textContent,/não autorizou compartilhar/);
+  tab.navigator.share=async()=>{throw new DOMException('Canceled','AbortError');};
+  await share.listeners.click();
+  assert.match(notice.textContent,/cancelado ou nenhum aplicativo/);
   tab.navigator.canShare=()=>false;
   await share.listeners.click();
   assert.match(notice.textContent,/Baixe o PDF/);
@@ -108,8 +146,9 @@ test('orders, dashboards and goals open tabs before async report generation, nev
   scan(ast);
   for (const name of ['reportDraft','reportSentOrder','openOrderPdf','generateCompleteReport','generatePanelReport']) {
     const body = bodies.get(name);
-    assert.match(body, /const tab = openPdfTab\(\);[\s\S]*tab\.show\(/);
-    assert.ok(body.indexOf('openPdfTab()') < body.indexOf('await '), name);
+    const opener = ['reportDraft','reportSentOrder'].includes(name) ? 'openOrderReportPreview()' : 'openPdfTab()';
+    assert.ok(body.includes(`tab = ${opener};`) && body.includes('tab.show('), name);
+    assert.ok(body.indexOf(opener) < body.indexOf('await '), name);
   }
   for (const name of ['reportDraft','reportSentOrder']) {
     assert.match(bodies.get(name), /orderReportFilename\([^,]+\.partner\.NOMEPARC, [^)]+\.updatedAt\)/);
