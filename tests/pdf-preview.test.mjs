@@ -14,6 +14,12 @@ test('the PDF filename uses the customer and the report date in Cuiabá, removin
   assert.match(name('A'.repeat(100), Date.parse('2026-12-08T12:00:00Z')), /^A{58} - 08-12-2026\.pdf$/);
 });
 
+test('DANFE and boleto have meaningful titles and separate filenames', () => {
+  const info = new Function(code + ';return orderDocumentInfo;')();
+  assert.deepEqual(info(42,'danfe'), {title:'DANFE da nota fiscal',filename:'danfe-pedido-42.pdf'});
+  assert.deepEqual(info(42,'boleto'), {title:'Boleto do pedido',filename:'boleto-pedido-42.pdf'});
+});
+
 test('opens a safe tab immediately and only navigates after receiving the PDF', () => {
   const events = [], tab = { opener: {}, closed: false, document: { body: { style: {} } }, location: { replace: url => events.push(url) }, close() { this.closed = true; } };
   let cleanup;
@@ -134,8 +140,8 @@ test('a missing PDF module reports recovery in Portuguese without exposing the a
   assert.equal(await makeLoader(true)(async () => engine), engine);
 });
 
-test('orders, dashboards and goals open tabs before async report generation, never calling share', async () => {
-  const [sales, goals] = await Promise.all([file('../app/sales-app.tsx'), file('../app/goals-export.ts')]);
+test('orders, client history, dashboards and goals open previews before fetching or generating PDFs', async () => {
+  const [sales, goals, clients] = await Promise.all([file('../app/sales-app.tsx'), file('../app/goals-export.ts'), file('../app/client-details-panel.tsx')]);
   assert.doesNotMatch(sales, /navigator\.(?:share|canShare)/);
   const ast = ts.createSourceFile('sales-app.tsx', sales, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const bodies = new Map();
@@ -146,10 +152,13 @@ test('orders, dashboards and goals open tabs before async report generation, nev
   scan(ast);
   for (const name of ['reportDraft','reportSentOrder','openOrderPdf','generateCompleteReport','generatePanelReport']) {
     const body = bodies.get(name);
-    const opener = ['reportDraft','reportSentOrder'].includes(name) ? 'openOrderReportPreview()' : 'openPdfTab()';
+    const opener = name === 'openOrderPdf' ? 'openOrderReportPreview(title)' :
+      ['reportDraft','reportSentOrder'].includes(name) ? 'openOrderReportPreview()' : 'openPdfTab()';
     assert.ok(body.includes(`tab = ${opener};`) && body.includes('tab.show('), name);
     assert.ok(body.indexOf(opener) < body.indexOf('await '), name);
   }
+  assert.match(bodies.get('openOrderPdf'), /tab\.show\(await fetchOrderPdf\(orderId, action\), filename\)/);
+  assert.match(clients, /pdfTab = openOrderReportPreview\(title\);\s*pdfTab\.show\(await fetchOrderPdf\(orderId, 'danfe'\), filename\)/);
   for (const name of ['reportDraft','reportSentOrder']) {
     assert.match(bodies.get(name), /orderReportFilename\([^,]+\.partner\.NOMEPARC, [^)]+\.updatedAt\)/);
   }

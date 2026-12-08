@@ -278,7 +278,7 @@ test("defaults the orders list to the current month with quick period filters", 
   assert.match(ordersScreen, /canDownloadOrderNfe\(order\) && <button[^>]+aria-label="Abrir DANFE"/);
   assert.match(ordersScreen, /canDownloadOrderBoleto\(order\) && <button[^>]+aria-label="Abrir boleto"/);
   assert.doesNotMatch(ordersScreen, /Ver todos|Período ativo|Rascunho automático · Vendedor/);
-  assert.match(ordersScreen, /const tab = openPdfTab\(\)/);
+  assert.match(ordersScreen, /tab = openOrderReportPreview\(title\)/);
   assert.match(ordersScreen, /tab\.show\(await fetchOrderPdf/);
   assert.match(ordersScreen, /isOrderBilled\(order\)/);
   assert.match(ordersScreen, /Number\(order\.CODTIPOPER\) === 6 \? "Bonificação" : "Pedido de venda"/);

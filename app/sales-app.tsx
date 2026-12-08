@@ -71,7 +71,7 @@ import { loadedOrderCatalog } from './order-catalog';
 import { CatalogScreen } from './catalog-screen';
 import { loadedOrderOptions } from './order-header-options';
 import { APP_REFRESH_PARAM, checkForAppUpdate } from './app-refresh';
-import { fetchOrderPdf, loadOrderPdfEngine, openOrderReportPreview, openPdfTab, orderReportDate, orderReportFilename, PdfModuleUnavailable, PDF_POPUP_ERROR } from './pdf-preview';
+import { fetchOrderPdf, loadOrderPdfEngine, openOrderReportPreview, openPdfTab, orderDocumentInfo, orderReportDate, orderReportFilename, PdfModuleUnavailable, PDF_POPUP_ERROR } from './pdf-preview';
 import {
   getOfflineDrafts,
   getOfflineDraftHistory,
@@ -3339,14 +3339,16 @@ function OrdersScreen({
   };
   const openOrderPdf = async (order: ApiRow, action: "danfe" | "boleto") => {
     const key = `${order.NUNOTA}:${action}`;
-    const tab = openPdfTab();
-    if (!tab) { setOrderDocumentError(PDF_POPUP_ERROR); return; }
+    const orderId = Number(order.NUNOTA);
+    const { title, filename } = orderDocumentInfo(orderId, action);
+    let tab: ReturnType<typeof openOrderReportPreview> | undefined;
     setOpeningOrderDocument(key);
     setOrderDocumentError("");
     try {
-      tab.show(await fetchOrderPdf(Number(order.NUNOTA), action));
+      tab = openOrderReportPreview(title);
+      tab.show(await fetchOrderPdf(orderId, action), filename);
     } catch (error) {
-      tab.close();
+      tab?.close();
       setOrderDocumentError(error instanceof Error ? error.message : "Não foi possível abrir o documento.");
     } finally {
       setOpeningOrderDocument(null);

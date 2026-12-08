@@ -6,7 +6,7 @@ import { clientDetailDate, clientOrderHistory, type ClientDetailRow, type Client
 import { readClientDetails, saveClientDetails } from './client-details-store';
 import { canDownloadOrderNfe, isOrderBilled, orderConferenceLabel } from './order-status';
 import { OrderActionsMenu } from './order-actions-menu';
-import { fetchOrderPdf, openPdfTab, PDF_POPUP_ERROR } from './pdf-preview';
+import { fetchOrderPdf, openOrderReportPreview, orderDocumentInfo } from './pdf-preview';
 
 const tabs = [
   { label:'Perfil', Icon:UserRound }, { label:'Contatos', Icon:Phone },
@@ -77,11 +77,14 @@ export function ClientDetailsPanel({ client, orders, userId, sessionSellerId, se
   const openInvoice = async (orderId: number) => {
     setActionOrder(null);
     setOrderActionError('');
-    const pdfTab = openPdfTab();
-    if (!pdfTab) { setOrderActionError(PDF_POPUP_ERROR); return; }
+    const { title, filename } = orderDocumentInfo(orderId, 'danfe');
+    let pdfTab: ReturnType<typeof openOrderReportPreview> | undefined;
     setOrderActionBusy(true);
-    try { pdfTab.show(await fetchOrderPdf(orderId, 'danfe')); }
-    catch (error) { pdfTab.close(); setOrderActionError(error instanceof Error ? error.message : 'Não foi possível abrir a NF-e.'); }
+    try {
+      pdfTab = openOrderReportPreview(title);
+      pdfTab.show(await fetchOrderPdf(orderId, 'danfe'), filename);
+    }
+    catch (error) { pdfTab?.close(); setOrderActionError(error instanceof Error ? error.message : 'Não foi possível abrir a NF-e.'); }
     finally { setOrderActionBusy(false); }
   };
   const duplicate = async (orderId: number) => {

@@ -34,7 +34,16 @@ export async function loadOrderPdfEngine(
   }
 }
 
-export async function fetchOrderPdf(orderId: number, action: "danfe" | "boleto") {
+type OrderDocument = "danfe" | "boleto";
+
+export function orderDocumentInfo(orderId: number, action: OrderDocument) {
+  return {
+    title: action === "danfe" ? "DANFE da nota fiscal" : "Boleto do pedido",
+    filename: `${action}-pedido-${orderId}.pdf`,
+  };
+}
+
+export async function fetchOrderPdf(orderId: number, action: OrderDocument) {
   const response = await fetch(`/api/sankhya/order-documents?nunota=${orderId}&action=${action}`, { cache: "no-store", signal: AbortSignal.timeout(45_000) });
   if (!response.ok) {
     const result = await response.json().catch(() => ({})) as { error?: string };
@@ -45,7 +54,7 @@ export async function fetchOrderPdf(orderId: number, action: "danfe" | "boleto")
   return new Blob([bytes], { type: "application/pdf" });
 }
 
-function showShareablePdf(tab: Window, blob: Blob, filename: string, dialog?: HTMLDialogElement, initialNotice = "") {
+function showShareablePdf(tab: Window, blob: Blob, filename: string, titleText: string, dialog?: HTMLDialogElement, initialNotice = "") {
   const doc = tab.document;
   const file = new File([blob], filename, { type: "application/pdf" });
   const url = URL.createObjectURL(file);
@@ -99,7 +108,7 @@ function showShareablePdf(tab: Window, blob: Blob, filename: string, dialog?: HT
   page.className = "pdf-page";
   const card = doc.createElement("section");
   card.className = "pdf-card";
-  card.setAttribute("aria-label", "Relatório do pedido");
+  card.setAttribute("aria-label", titleText);
   const heading = doc.createElement("header");
   heading.className = "pdf-heading";
   const mark = doc.createElement("span");
@@ -108,7 +117,7 @@ function showShareablePdf(tab: Window, blob: Blob, filename: string, dialog?: HT
   mark.setAttribute("aria-hidden", "true");
   const description = doc.createElement("div");
   const title = doc.createElement("h1");
-  title.textContent = "Relatório do pedido";
+  title.textContent = titleText;
   const name = doc.createElement("p");
   name.className = "pdf-filename";
   name.textContent = filename;
@@ -118,7 +127,7 @@ function showShareablePdf(tab: Window, blob: Blob, filename: string, dialog?: HT
     const close = doc.createElement("button");
     close.type = "button";
     close.className = "pdf-action pdf-close";
-    close.setAttribute("aria-label", "Fechar relatório");
+    close.setAttribute("aria-label", "Fechar PDF");
     close.textContent = "✕";
     close.addEventListener("click", () => dialog.close());
     heading.append(close);
@@ -126,7 +135,7 @@ function showShareablePdf(tab: Window, blob: Blob, filename: string, dialog?: HT
   const toolbar = doc.createElement("div");
   toolbar.className = "pdf-actions";
   toolbar.setAttribute("role", "group");
-  toolbar.setAttribute("aria-label", "Opções do relatório");
+  toolbar.setAttribute("aria-label", "Opções do PDF");
   const icon = (path: string) => {
     const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 24 24");
@@ -208,7 +217,7 @@ function showShareablePdf(tab: Window, blob: Blob, filename: string, dialog?: HT
   const mobile = tab.matchMedia?.("(pointer: coarse), (max-width: 600px)").matches;
   if (!dialog && !mobile && tab.navigator.pdfViewerEnabled !== false) {
     const preview = doc.createElement("iframe");
-    preview.title = "Prévia do PDF do pedido";
+    preview.title = `Prévia: ${titleText}`;
     preview.src = url;
     preview.className = "pdf-frame";
     page.append(preview);
@@ -220,24 +229,25 @@ function showShareablePdf(tab: Window, blob: Blob, filename: string, dialog?: HT
   }
 }
 
-export function openOrderReportPreview() {
+export function openOrderReportPreview(title = "Relatório do pedido") {
   const needsInApp = window.matchMedia("(pointer: coarse), (max-width: 600px), (display-mode: standalone)").matches
     || (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
   if (!needsInApp) {
     try {
-      const tab = openPdfTab();
+      const tab = openPdfTab(title);
       if (tab) return tab;
     } catch { /* Some embedded browsers cannot access the new window. */ }
   }
   const dialog = document.createElement("dialog");
   dialog.className = "order-report-dialog";
-  dialog.setAttribute("aria-label", "Relatório do pedido");
+  dialog.setAttribute("aria-label", title);
   dialog.style.cssText = "padding:0;border:0;border-radius:20px;width:min(92vw,520px);max-height:90dvh;background:white;color:#16362b";
   const loading = document.createElement("p");
   loading.setAttribute("role", "status");
   loading.style.cssText = "margin:0";
-  const fallbackNotice = needsInApp ? "" : "A nova aba não pôde ser aberta. O relatório está disponível neste painel.";
-  loading.textContent = fallbackNotice ? "A nova aba não pôde ser aberta. Preparando o relatório aqui…" : "Preparando relatório…";
+  const fallbackNotice = needsInApp ? "" : "A nova aba não pôde ser aberta. O PDF está disponível neste painel.";
+  loading.textContent = fallbackNotice ? "A nova aba não pôde ser aberta. Preparando o PDF aqui…" :
+    title === "Relatório do pedido" ? "Preparando relatório…" : "Preparando PDF…";
   const pending = document.createElement("div");
   pending.style.cssText = "display:flex;gap:12px;justify-content:space-between;align-items:center;padding:16px";
   const cancel = document.createElement("button");
@@ -252,17 +262,17 @@ export function openOrderReportPreview() {
   try { dialog.showModal(); }
   catch {
     dialog.remove();
-    throw new Error("O navegador não permitiu abrir o painel do relatório. Tente abrir o pedido em outro navegador.");
+    throw new Error("O navegador não permitiu abrir o painel do PDF. Tente abrir o pedido em outro navegador.");
   }
   return {
     show(blob: Blob, filename: string) {
-      if (dialog.open) showShareablePdf(window, blob, filename, dialog, fallbackNotice);
+      if (dialog.open) showShareablePdf(window, blob, filename, title, dialog, fallbackNotice);
     },
     close() { if (dialog.open) dialog.close(); },
   };
 }
 
-export function openPdfTab() {
+export function openPdfTab(title = "Relatório do pedido") {
   const tab = window.open("about:blank", "_blank");
   if (!tab) return null;
   tab.opener = null;
@@ -272,7 +282,7 @@ export function openPdfTab() {
   return {
     show(blob: Blob, filename?: string) {
       if (tab.closed) return;
-      if (filename) { showShareablePdf(tab, blob, filename); return; }
+      if (filename) { showShareablePdf(tab, blob, filename, title); return; }
       const url = URL.createObjectURL(blob);
       try { tab.location.replace(url); }
       finally { window.setTimeout(() => URL.revokeObjectURL(url), 10 * 60_000); }
