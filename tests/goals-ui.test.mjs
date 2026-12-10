@@ -153,10 +153,10 @@ test('panel uses seller checklist, percentage preview, confirmation and immediat
   const render=()=>{h.reset();return GoalRegistrationPanel({data:payload,facts:[],period:{start:initial.start,end:initial.end},initial,eligibleSellerIds:[4,5],busy:false,historyReady:true,historyError:'',saveError:'',onClose(){closed++;},onSave:changes=>{writes.push(changes);return new Promise(r=>{finish=r;});}});};let tree=render();
   assert.doesNotMatch(renderToStaticMarkup(tree),/Cadastradas|Cadastro e metas existentes|goal-registered-list/);
   const input=(label,type='input')=>find(find(tree,n=>n.type==='label'&&text(n)===label),n=>n.type===type);
-  input('Valor da meta por vendedor (R$)').props.onChange({target:{value:'10000'}});tree=render();
-  assert.equal(input('Valor da meta por vendedor (R$)').props.value,'R$ 10.000');
+  input('Valor da meta por vendedor (R$)').props.onChange({target:{value:'50000'}});tree=render();
+  assert.equal(input('Valor da meta por vendedor (R$)').props.value,'R$ 50.000');
   input('Valor da meta por vendedor (R$)').props.onBlur();tree=render();
-  assert.match(input('Valor da meta por vendedor (R$)').props.value,/^R\$\s10\.000,00$/);
+  assert.match(input('Valor da meta por vendedor (R$)').props.value,/^R\$\s50\.000,00$/);
   assert.equal(input('Mês da meta').props.type,'month');
   assert.equal(input('Mês da meta').props.value,'2026-11');
   assert.doesNotMatch(renderToStaticMarkup(tree),/type="date"/);
@@ -165,7 +165,8 @@ test('panel uses seller checklist, percentage preview, confirmation and immediat
   const label=find(tree,n=>n.type==='label'&&find(n,k=>k.type==='span'&&k.props.children==='Vendedor 5'));find(label,n=>n.type==='input'&&n.props.type==='checkbox').props.onChange({target:{checked:true}});tree=render();
   input('Situação','select').props.onChange({target:{value:'scheduled'}});tree=render();
   find(tree,n=>n.type==='form').props.onSubmit({preventDefault(){}});tree=render();assert.equal(writes.length,0);assert.equal(find(tree,n=>n.props.role==='alertdialog').props['aria-label'],'Confirmar cadastro de meta');
-  const confirm=find(tree,n=>n.type==='button'&&text(n)==='Confirmar cadastro');confirm.props.onClick();confirm.props.onClick();assert.equal(writes.length,1);assert.equal(writes[0].length,2);assert.equal(writes[0][0].assignments.length,2);assert.equal(writes[0][1].assignments[0].targetCents,400000);assert.equal(writes[0][1].allocation.basisPoints,4000);assert.equal(writes[0][0].status,'scheduled');
+  assert.match(renderToStaticMarkup(tree),/Meta por vendedor: R\$\s50\.000,00/);
+  const confirm=find(tree,n=>n.type==='button'&&text(n)==='Confirmar cadastro');confirm.props.onClick();confirm.props.onClick();assert.equal(writes.length,1);assert.equal(writes[0].length,2);assert.deepEqual(writes[0][0].assignments.map(a=>a.targetCents),[5000000,5000000]);assert.equal(writes[0][1].assignments[0].targetCents,2000000);assert.equal(writes[0][1].allocation.basisPoints,4000);assert.equal(writes[0][0].status,'scheduled');
   assert.deepEqual(writes[0].map(c=>[c.start,c.end]),[['2028-02-01','2028-02-29'],['2028-02-01','2028-02-29']]);
   finish(true);await tick();assert.equal(closed,1);
 });
