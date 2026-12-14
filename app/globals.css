@@ -1159,6 +1159,8 @@ textarea:focus { border-color: var(--green); }
 .quantity { display: grid; grid-template-columns: 32px 1fr 32px; align-items: center; text-align: center; background: white; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; height: 36px; }
 .quantity button { border: 0; background: #f5f8f6; height: 100%; display: grid; place-items: center; cursor: pointer; color: var(--green); }
 .quantity strong { font-size: 11px; }
+.quantity .order-quantity-input { width:100%; min-width:0; height:100%; padding:0 2px; border:0; border-radius:0; background:white; color:var(--ink); text-align:center; font-size:11px; font-weight:700; }
+.quantity .order-quantity-input:focus { outline:2px solid var(--green); outline-offset:-2px; }
 .product-order-controls, .product-details-controls { display: grid; grid-template-columns: minmax(92px, 1fr) 100px; gap: 7px; align-items: end; }
 .item-adjustment { position: relative; display: grid; gap: 3px; min-width: 0; }
 .item-adjustment span { overflow: hidden; color: var(--muted); font-size: 7px; font-weight: 800; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }

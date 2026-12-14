@@ -5,6 +5,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 import { adjustedUnitPrice, displayedAdjustment, manualAdjustmentFromDisplay } from '../app/promotional-prices.ts';
+import { parseOrderQuantity } from '../app/order-quantity.ts';
 
 const golden = { CODPROD:1058, CODLOCAL:1010101, CONTROLE:' ', DESCRPROD:'Golden', CODVOL:'UN', VLRVENDA:4.49,
   promotionalPrice:4.49*(1-15.59/100), promotionId:778, adjustmentPercent:0, quantity:10 };
@@ -96,13 +97,15 @@ test('product card displays the final unit price above a smaller red table price
   const js=compile(`const row = ${row.getText(ast)};`);
   const icon=()=>React.createElement('svg'), noop=()=>{};
   let selected;
-  const render=new Function('React','promotionalProduct','adjustedUnitPrice','cartItemOf','quantityOf','money','setProductImagePreview','productImageUrl','Sprout','PackageCheck','openProductDetails','setQuantity','Minus','Plus','OrderAdjustmentField','setAdjustment',js+';return row;')(
-    React,()=>golden,adjustedUnitPrice,()=>selected,()=>selected?.quantity||0,value=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(value),noop,()=>'/product.png',icon,icon,noop,noop,icon,icon,OrderAdjustmentField,noop);
+  const quantityField=ast.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='OrderQuantityField');
+  const OrderQuantityField=new Function('React','useState','useRef',compile(quantityField.getText(ast))+';return OrderQuantityField;')(React,React.useState,React.useRef);
+  const render=new Function('React','promotionalProduct','adjustedUnitPrice','cartItemOf','quantityOf','money','setProductImagePreview','productImageUrl','Sprout','PackageCheck','openProductDetails','setQuantity','Minus','Plus','OrderAdjustmentField','setAdjustment','OrderQuantityField','editQuantity','badgesKey',js+';return row;')(
+    React,()=>golden,adjustedUnitPrice,()=>selected,()=>selected?.quantity||0,value=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(value),noop,()=>'/product.png',icon,icon,noop,noop,icon,icon,OrderAdjustmentField,noop,OrderQuantityField,noop,'');
   const available=renderToStaticMarkup(render({...golden,DISPONIVEL:16}));
   assert.match(available,/class="add-button".*Adicionar/);
   assert.match(available,/<strong>16<\/strong> disponíveis/);
-  assert.match(available,/<strong>Golden<\/strong><\/button><small>Cód\. 1058<\/small>/);
-  assert.doesNotMatch(available,/1058 - Golden|por UN/);
+  assert.match(available,/<strong>1058 - Golden<\/strong><\/button>/);
+  assert.doesNotMatch(available,/Cód\. 1058|por UN/);
   const outOfStock=renderToStaticMarkup(render({...golden,DISPONIVEL:0}));
   assert.match(outOfStock,/class="product-stock out-of-stock">Sem estoque/);
   assert.doesNotMatch(outOfStock,/disponíveis|class="add-button" disabled/);
@@ -111,7 +114,7 @@ test('product card displays the final unit price above a smaller red table price
   selected=golden;
   const html=renderToStaticMarkup(render(golden));
   assert.match(html,/<strong>R\$\s3,79<\/strong><small>\/ UN<\/small><\/div><small class="product-table-price" title="Preço de tabela">De R\$\s4,49 · Promoção<\/small>/);
-  assert.match(html,/aria-label="Diminuir quantidade de Golden".*<strong>10<\/strong>.*aria-label="Aumentar quantidade de Golden"/);
+  assert.match(html,/aria-label="Diminuir quantidade de Golden".*<input[^>]*aria-label="Quantidade de Golden"[^>]*value="10".*aria-label="Aumentar quantidade de Golden"/);
   const css=await readFile(new URL('../app/globals.css',import.meta.url),'utf8');
   assert.doesNotMatch(css,/^\s*\.add-button, \.quantity, .*grid-area: action/m);
   assert.match(css,/\.product-list article > :is\(\.add-button, \.quantity, \.product-order-controls\) \{ grid-area: action/);
@@ -119,6 +122,25 @@ test('product card displays the final unit price above a smaller red table price
   assert.match(css,/\.products-section \.product-list article\.selected \{[^}]*"action action action"/);
   assert.match(css,/\.product-price \.product-table-price \{[^}]*color: #b13c35;[^}]*font-size: 9px/);
   assert.match(css,/\.review-unit-prices \{[^}]*font-size: 10px/);
+});
+
+test('typed quantities respect the product multiple and update the cart total, while plus/minus keep their step',()=>{
+  assert.equal(parseOrderQuantity('20', 10),20);
+  assert.equal(parseOrderQuantity('21', 10),null);
+  assert.equal(parseOrderQuantity('4,5', 1.5),4.5);
+  for(const input of ['','-10','1e4','texto']) assert.equal(parseOrderQuantity(input,10),null);
+  const flow=ast.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='NewOrderV2');
+  const setter=flow.body.statements.find(node=>ts.isVariableStatement(node)&&node.declarationList.declarations.some(d=>d.name.getText(ast)==='setQuantity'));
+  const product={...golden,AGRUPMIN:10};
+  const other={...product,CODPROD:17};
+  let cart=[product,{...product,quantity:30,adjustmentPercent:2},other];
+  const set=new Function('setCart',compile(setter.getText(ast))+';return setQuantity;')(update=>{cart=update(cart);});
+  set(product,20,true);
+  assert.deepEqual(cart.filter(item=>item.CODPROD===product.CODPROD).map(item=>item.quantity),[20]);
+  assert.equal(cart[0].adjustmentPercent,2);
+  set(product,1); assert.equal(cart[0].quantity,30);
+  set(product,-1); assert.equal(cart[0].quantity,20);
+  set(product,0,true); assert.deepEqual(cart,[other]);
 });
 
 test('out of stock preference is saved separately for each signed-in user',()=>{

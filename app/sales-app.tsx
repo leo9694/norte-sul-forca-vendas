@@ -68,6 +68,7 @@ import { activeSellers } from './goals-model';
 import { draftBackupContent, draftBackupIdentity, groupDraftBackups } from './draft-backup-model';
 import { canDownloadOrderBoleto, canDownloadOrderNfe, isOrderBilled, orderConferenceLabel } from './order-status';
 import { loadedOrderCatalog } from './order-catalog';
+import { parseOrderQuantity } from './order-quantity';
 import { CatalogScreen } from './catalog-screen';
 import { loadedOrderOptions } from './order-header-options';
 import { APP_REFRESH_PARAM, checkForAppUpdate } from './app-refresh';
@@ -279,6 +280,25 @@ const money = (value: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
 const cartItemTotal = (item: CartItem) => adjustedUnitPrice(item) * item.quantity;
 const cartTotal = (cart: CartItem[]) => cart.reduce((sum, item) => sum + cartItemTotal(item), 0);
+
+function OrderQuantityField({ name, quantity, onCommit }: { name: string; quantity: number; onCommit: (value: string) => void }) {
+  const [typed, setTyped] = useState<string | null>(null);
+  const canceled = useRef(false);
+  return <input type="text" className="order-quantity-input" inputMode="decimal" aria-label={`Quantidade de ${name}`}
+    value={typed ?? String(quantity).replace(".", ",")} onFocus={event => event.currentTarget.select()}
+    onChange={event => setTyped(event.currentTarget.value)}
+    onBlur={() => {
+      if (!canceled.current && typed?.trim()) onCommit(typed);
+      canceled.current = false;
+      setTyped(null);
+    }}
+    onKeyDown={event => {
+      if (event.key !== "Enter" && event.key !== "Escape") return;
+      event.preventDefault();
+      canceled.current = event.key === "Escape";
+      event.currentTarget.blur();
+    }} />;
+}
 
 function OrderAdjustmentField({ item, onEdit, review = false }: { item: CartItem; onEdit: (value: string) => void; review?: boolean }) {
   const shown = displayedAdjustment(item);
@@ -4941,14 +4961,30 @@ function NewOrderV2({
     });
   }, [phase, companyCode, operation, priceCode, negotiation, observation, cart]);
 
-  const setQuantity = (product: Product, change: number) => {
-    if (change > 0 && !(Number(product.VLRVENDA) > 0)) return;
+  const setQuantity = (product: Product, change: number, absolute = false) => {
+    if (!absolute && change > 0 && !(Number(product.VLRVENDA) > 0)) return;
     setCart((current) => {
       const existing = current.includes(product as CartItem) ? product as CartItem : current.find(item => Number(item.CODPROD)===Number(product.CODPROD));
       const grouping = Math.max(Number(product.AGRUPMIN || 1), 1);
       // Reduzir deve retirar somente a quantidade solicitada, mesmo se o estoque mudou.
-      const requested = Math.max(0, (existing?.quantity || 0) + change * grouping);
-      const next = requested;
+      let next = Math.max(0, (existing?.quantity || 0) + change * grouping);
+      if (absolute) {
+        const matches = (item: CartItem) => Number(item.CODPROD) === Number(product.CODPROD);
+        const total = current.reduce((sum, item) => matches(item) ? sum + item.quantity : sum, 0);
+        if (change === total) return current;
+        if (change === 0) return current.filter(item => !matches(item));
+        if (change < total) {
+          let toRemove = total - change;
+          return current.flatMap(item => {
+            if (!matches(item) || toRemove <= 0) return [item];
+            const removed = Math.min(item.quantity, toRemove);
+            toRemove -= removed;
+            return removed === item.quantity ? [] : [{ ...item, quantity: item.quantity - removed }];
+          });
+        }
+        if (!(Number(product.VLRVENDA) > 0)) return current;
+        next = (existing?.quantity || 0) + (change - total);
+      }
       if (!next) return current.filter((item) => item !== existing);
       if (existing) return current.map((item) => item === existing ? { ...item, quantity: next } : item);
       return [...current, { ...product, CODLOCAL:1010101, CONTROLE:' ', quantity: next }];
@@ -4957,6 +4993,16 @@ function NewOrderV2({
 
   const quantityOf = (product: Product) =>
     cart.filter(item => Number(item.CODPROD)===Number(product.CODPROD)).reduce((sum,item) => sum+item.quantity,0);
+  const editQuantity = (product: Product, value: string) => {
+    const grouping = Math.max(Number(product.AGRUPMIN || 1), 1);
+    const quantity = parseOrderQuantity(value, grouping);
+    setError(current => current.startsWith("Quantidade inválida:") ? "" : current);
+    if (quantity === null) {
+      setError(`Quantidade inválida: informe um múltiplo de ${grouping.toLocaleString("pt-BR")} para ${product.DESCRPROD}.`);
+      return;
+    }
+    setQuantity(product, quantity, true);
+  };
   const cartItemOf = (product: Product) =>
     cart.find(item => Number(item.CODPROD)===Number(product.CODPROD));
   const setAdjustment = (product: Product, value: string) => {
@@ -5315,7 +5361,7 @@ function NewOrderV2({
                         {finalPrice < Number(priced.VLRVENDA) - 0.00001 && <small className="product-table-price" title="Preço de tabela">De {money(Number(priced.VLRVENDA))}{priced.promotionId ? " · Promoção" : ""}</small>}
                       </> : <small>Sem preço na tabela</small>}</div>
                       {selected ? (
-                        <div className="product-order-controls"><div className="quantity"><button type="button" onClick={() => setQuantity(product, -1)} aria-label={`Diminuir quantidade de ${product.DESCRPROD}`}><Minus size={16} /></button><strong>{quantityOf(product)}</strong><button type="button" disabled={!hasPrice} onClick={() => setQuantity(product, 1)} aria-label={`Aumentar quantidade de ${product.DESCRPROD}`}><Plus size={16} /></button></div><OrderAdjustmentField item={selected} onEdit={value => setAdjustment(product, value)} /></div>
+                        <div className="product-order-controls"><div className="quantity"><button type="button" onClick={() => setQuantity(product, -1)} aria-label={`Diminuir quantidade de ${product.DESCRPROD}`}><Minus size={16} /></button><OrderQuantityField name={product.DESCRPROD} quantity={quantityOf(product)} onCommit={value => editQuantity(product, value)} /><button type="button" disabled={!hasPrice} onClick={() => setQuantity(product, 1)} aria-label={`Aumentar quantidade de ${product.DESCRPROD}`}><Plus size={16} /></button></div><OrderAdjustmentField item={selected} onEdit={value => setAdjustment(product, value)} /></div>
                       ) : <button type="button" className="add-button" disabled={!hasPrice} onClick={() => setQuantity(product, 1)}><Plus size={16} aria-hidden="true" /> Adicionar</button>}
                     </article>
                     );
@@ -5479,10 +5525,11 @@ function NewOrderV2({
               <div className="product-details-order">
                 <span><small>Quantidade no pedido</small>{Number(productDetails.AGRUPMIN || 0) > 1 && <em>Múltiplos de {Number(productDetails.AGRUPMIN).toLocaleString("pt-BR")}</em>}</span>
                 {quantityOf(productDetails) ? (
-                  <div className="product-details-controls"><div className="quantity"><button onClick={() => setQuantity(productDetails, -1)} aria-label={`Diminuir ${productDetails.DESCRPROD}`}><Minus size={17} /></button><strong>{quantityOf(productDetails)}</strong><button disabled={!(Number(productDetails.VLRVENDA) > 0)} onClick={() => setQuantity(productDetails, 1)} aria-label={`Aumentar ${productDetails.DESCRPROD}`}><Plus size={17} /></button></div><OrderAdjustmentField item={cartItemOf(productDetails)!} onEdit={value => setAdjustment(productDetails, value)} /></div>
+                  <div className="product-details-controls"><div className="quantity"><button onClick={() => setQuantity(productDetails, -1)} aria-label={`Diminuir ${productDetails.DESCRPROD}`}><Minus size={17} /></button><OrderQuantityField name={productDetails.DESCRPROD} quantity={quantityOf(productDetails)} onCommit={value => editQuantity(productDetails, value)} /><button disabled={!(Number(productDetails.VLRVENDA) > 0)} onClick={() => setQuantity(productDetails, 1)} aria-label={`Aumentar ${productDetails.DESCRPROD}`}><Plus size={17} /></button></div><OrderAdjustmentField item={cartItemOf(productDetails)!} onEdit={value => setAdjustment(productDetails, value)} /></div>
                 ) : <button className="add-button" disabled={!(Number(productDetails.VLRVENDA) > 0)} onClick={() => setQuantity(productDetails, 1)}><Plus size={17} /> Adicionar</button>}
               </div>
             </div>
+            {error.startsWith("Quantidade inválida:") && <p className="global-error" role="alert">{error}</p>}
             <div className="product-lot-heading"><strong>Lotes do produto</strong><small>{productLots.length} {productLots.length === 1 ? "lote" : "lotes"}</small></div>
             {loadingProductLots ? <div className="empty-state"><LoaderCircle className="spin" /> Consultando lotes...</div> : productLotsError ? <div className="global-error">{productLotsError}</div> : (
               <div className="product-lot-list">
