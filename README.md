@@ -2,9 +2,7 @@
 
 Um vendedor precisa montar um pedido mesmo quando o sinal cai durante a visita. Com a carteira já carregada, ele pode escolher um cliente, incluir um produto vendido em múltiplos de 10 e trocar a quantidade de 10 para 20 sem rede. Quando a conexão volta, o aplicativo retoma o backup do rascunho. **A venda só segue para o Sankhya com confirmação do usuário.**
 
-![Seleção de produtos com quantidade 20, desconto de 10% e disponibilidade de estoque](docs/images/itens-pedido.png)
-
-*Componente de seleção de produtos renderizado isoladamente com dados fictícios.*
+![Norte Sul Vendas — Pedidos integrados ao Sankhya](public/og.png)
 
 ## Do cliente ao pedido
 
@@ -12,6 +10,16 @@ Um vendedor precisa montar um pedido mesmo quando o sinal cai durante a visita. 
 2. Seleciona o cliente e define empresa, operação, tabela e negociação. Atender outra carteira depende de permissão e consulta online.
 3. Busca produtos, usa os botões de quantidade ou digita o total. Um valor fora do múltiplo é recusado; zero remove o produto.
 4. Revisa o pedido. No envio, a API verifica sessão, carteira, condições, preços e promoções antes de solicitar a inclusão no ERP. No fluxo principal, o número retornado confirma a inclusão.
+
+## Visão geral no celular
+
+O painel reúne vendas, bonificações, notas e ticket médio por vendedor e período.
+
+<p align="center">
+  <img src="docs/images/visao-geral-mobile.png" width="320" alt="Visão geral no celular, com filtros de vendedor e período, indicadores e gráfico de vendas por dia">
+  <br>
+  <em>Captura da interface com dados fictícios.</em>
+</p>
 
 ## Arquitetura
 
