@@ -11,6 +11,14 @@ Um vendedor precisa montar um pedido mesmo quando o sinal cai durante a visita. 
 3. Busca produtos, usa os botões de quantidade ou digita o total. Um valor fora do múltiplo é recusado; zero remove o produto.
 4. Revisa o pedido. No envio, a API verifica sessão, carteira, condições, preços e promoções antes de solicitar a inclusão no ERP. No fluxo principal, o número retornado confirma a inclusão.
 
+### Pedido em três telas
+
+Capturas dos componentes da aplicação com produtos da linha Golden, preços, cliente e conexão simulados. Clique nas imagens para ampliar.
+
+| Produtos | Carrinho | Finalização |
+| --- | --- | --- |
+| [![Busca por Golden, preços e estoque](docs/images/produtos.png)](docs/images/produtos.png) | [![Revisão das quantidades e do desconto](docs/images/carrinho.png)](docs/images/carrinho.png) | [![Confirmação do total de R$ 120,70](docs/images/finalizacao.png)](docs/images/finalizacao.png) |
+
 ## Visão geral no celular
 
 O painel reúne vendas, bonificações, notas e ticket médio por vendedor e período.
