@@ -5346,7 +5346,11 @@ function NewOrderV2({
                     const hasPrice = Number(product.VLRVENDA) > 0;
                     return (
                     <article key={product.CODPROD} className={quantityOf(product) ? "selected" : ""}>
-                      <button className="product-icon product-image-button" onClick={() => setProductImagePreview(product)} aria-label={`Ampliar imagem de ${product.DESCRPROD}`}><Sprout size={22} /><img src={productImageUrl(product)} alt="" onError={(event) => event.currentTarget.remove()} /></button>
+                      <button className="product-icon product-image-button" onClick={() => setProductImagePreview(product)} aria-label={`Ampliar imagem de ${product.DESCRPROD}`}>
+                        <Sprout size={22} />
+                        <img key={online ? "online" : "offline"} loading="lazy" decoding="async" src={productImageUrl(product)} alt=""
+                          onError={event => { event.currentTarget.hidden = true; }} />
+                      </button>
                       <div className="product-info">
                         <button type="button" className="product-name-button" onClick={() => openProductDetails(product)} title={`Ver detalhes de ${product.DESCRPROD}`}><strong>{product.CODPROD} - {product.DESCRPROD}</strong></button>
                         <div className="product-brand-row">

@@ -94,7 +94,7 @@ test('product card displays the final unit price above a smaller red table price
   };
   walk(flow);
   assert.ok(row);
-  const js=compile(`const row = ${row.getText(ast)};`);
+  const js=compile(`const online = true; const row = ${row.getText(ast)};`);
   const icon=()=>React.createElement('svg'), noop=()=>{};
   let selected;
   const quantityField=ast.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='OrderQuantityField');

@@ -1,4 +1,4 @@
-import { requireAppSession, sankhyaProductImageUrl } from "../../_lib/sankhya";
+import { requireAppSession, requireSession, sankhyaProductImageUrl } from "../../_lib/sankhya";
 
 function imageError(status: number) {
   return new Response(null, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -6,15 +6,27 @@ function imageError(status: number) {
 
 export async function GET(request: Request) {
   try {
-    // The image URL does not use the technical ERP session. Authenticate the app user only.
     await requireAppSession(request);
     const params = new URL(request.url).searchParams;
     const product = Number(params.get("product"));
     if (!Number.isInteger(product) || product <= 0) return Response.json({ error: "Produto inválido." }, { status: 400 });
-    const image = await fetch(sankhyaProductImageUrl(product), {
-      cache: "no-store", signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
-    });
-    const type = image.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    const url = sankhyaProductImageUrl(product);
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(20_000)]);
+    const contentType = (response: Response) => response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    let image = await fetch(url, { cache: "no-store", signal });
+    // Alguns ambientes do OM exigem sessão até para arquivos .dbimage.
+    if ([401, 403].includes(image.status) || (image.ok && contentType(image) === "text/html")) {
+      await image.body?.cancel().catch(() => {});
+      signal.throwIfAborted();
+      const session = await requireSession(request);
+      const authenticated = new URL(url);
+      authenticated.searchParams.set("mgeSession", session.jsessionid);
+      image = await fetch(authenticated, {
+        cache: "no-store", signal, redirect: "manual",
+        headers: { Cookie: `JSESSIONID=${session.jsessionid}` },
+      });
+    }
+    const type = contentType(image);
     if (!image.ok || !image.body || (type && !type.startsWith("image/") && type !== "application/octet-stream")) {
       await image.body?.cancel().catch(() => {});
       return imageError(image.status === 404 || image.status === 410 ? 404 : 502);

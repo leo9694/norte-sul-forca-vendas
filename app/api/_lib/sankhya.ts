@@ -117,8 +117,8 @@ function omResourceUrl(module: "mge" | "mgecom", resourcePath: string, sessionId
 }
 
 export function sankhyaProductImageUrl(productCode: number) {
-  const base = env("SANKHYA_OM_BASE_URL").replace(/\/mge\/?$/, "/mge/");
-  return `${base}Produto@IMAGEM@CODPROD=${encodeURIComponent(String(productCode))}.dbimage`;
+  const base = env("SANKHYA_OM_BASE_URL").trim().replace(/\/+$/, "").replace(/\/mge$/i, "");
+  return `${base}/mge/Produto@IMAGEM@CODPROD=${encodeURIComponent(String(productCode))}.dbimage`;
 }
 
 async function parseSankhyaJson<T>(response: Response) {
